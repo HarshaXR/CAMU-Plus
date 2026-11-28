@@ -8,8 +8,13 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,6 +37,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -64,6 +71,7 @@ import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private data class HomeTip(val title: String, val description: String)
@@ -146,14 +154,45 @@ fun HomeScreen(vm: AppViewModel, go: (Tab) -> Unit) {
 private fun TipsCard() {
     val p = Camu.colors
     var activeTip by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(6_000)
-            activeTip = (activeTip + 1) % homeTips.size
-        }
+    val pressSource = remember { MutableInteractionSource() }
+    val swipeThreshold = with(LocalDensity.current) { 48.dp.toPx() }
+    LaunchedEffect(activeTip) {
+        delay(6_000)
+        activeTip = (activeTip + 1) % homeTips.size
     }
 
-    GlassCard(Modifier.fillMaxWidth(), padding = 16.dp) {
+    val tipCardModifier = Modifier
+        .fillMaxWidth()
+        .pressScale(pressSource, 0.99f)
+        .pointerInput(pressSource) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val press = PressInteraction.Press(down.position)
+                pressSource.tryEmit(press)
+                val released = waitForUpOrCancellation()
+                pressSource.tryEmit(
+                    if (released == null) PressInteraction.Cancel(press)
+                    else PressInteraction.Release(press),
+                )
+            }
+        }
+        .pointerInput(activeTip, swipeThreshold) {
+            var dragDistance = 0f
+            detectHorizontalDragGestures(
+                onHorizontalDrag = { _, delta -> dragDistance += delta },
+                onDragEnd = {
+                    if (dragDistance <= -swipeThreshold) {
+                        activeTip = (activeTip + 1) % homeTips.size
+                    } else if (dragDistance >= swipeThreshold) {
+                        activeTip = (activeTip - 1 + homeTips.size) % homeTips.size
+                    }
+                    dragDistance = 0f
+                },
+                onDragCancel = { dragDistance = 0f },
+            )
+        }
+
+    GlassCard(tipCardModifier, padding = 16.dp) {
         Column {
             Row(
                 Modifier.fillMaxWidth(),

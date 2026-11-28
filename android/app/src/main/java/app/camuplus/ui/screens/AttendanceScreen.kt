@@ -138,8 +138,15 @@ private fun SubjectCard(
                         if (expanded) onExpand()
                     },
             ) {
-                Text(s.name, style = Camu.type.bodyStrong, color = p.ink)
-                Text("${s.code}, ${s.present} of ${s.total} attended", style = Camu.type.caption, color = p.inkSoft)
+                Text(
+                    s.name, style = Camu.type.bodyStrong, color = p.ink,
+                    modifier = Modifier.fillMaxWidth(), softWrap = true,
+                )
+                Text(
+                    "${s.code}, ${s.present} of ${s.total} attended",
+                    style = Camu.type.caption, color = p.inkSoft,
+                    modifier = Modifier.fillMaxWidth(), softWrap = true,
+                )
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,

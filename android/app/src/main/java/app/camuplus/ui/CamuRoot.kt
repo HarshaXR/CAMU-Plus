@@ -131,6 +131,8 @@ fun CamuRoot(vm: AppViewModel) {
                         StaggerHost("onboard") { OnboardingFlow(vm) }
                     } else if (firstSync) {
                         StaggerHost("syncing") { SyncingScreen() }
+                    } else if (showAutoApprove) {
+                        AutoApprovePage(vm) { showAutoApprove = false }
                     } else {
                         AnimatedContent(
                             targetState = tab,
@@ -155,8 +157,8 @@ fun CamuRoot(vm: AppViewModel) {
                     }
                 }
 
-                TopEdgeBlur(haze, Modifier.align(Alignment.TopCenter))
-                if (inApp && splash > 0) {
+                if (!showAutoApprove) TopEdgeBlur(haze, Modifier.align(Alignment.TopCenter))
+                if (inApp && splash > 0 && !showAutoApprove) {
                     CamuHeader(pull, Modifier.align(Alignment.TopCenter))
                     BottomEdgeBlur(haze, Modifier.align(Alignment.BottomCenter))
                     GlassNavBar(
@@ -172,9 +174,6 @@ fun CamuRoot(vm: AppViewModel) {
                 }
                 NoticeToast(notice, haze) { vm.consumeNotice() }
                 if (splash < 2) SplashOverlay(onExitStart = { splash = 1 }, onDone = { splash = 2 })
-                if (showAutoApprove) {
-                    AutoApprovePage(vm) { showAutoApprove = false }
-                }
             }
         }
     }
