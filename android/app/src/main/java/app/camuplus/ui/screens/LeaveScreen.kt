@@ -48,6 +48,7 @@ import app.camuplus.ui.components.Capsule
 import app.camuplus.ui.components.GlassCard
 import app.camuplus.ui.components.InnerShape
 import app.camuplus.ui.components.RowGap
+import app.camuplus.ui.components.ScreenHeader
 import app.camuplus.ui.components.SectionTitle
 import app.camuplus.ui.components.StatusChip
 import app.camuplus.ui.components.ToggleRow
@@ -81,6 +82,7 @@ fun LeaveScreen(vm: AppViewModel) {
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().blur(if (onboardingPage == "approval") 24.dp else 0.dp)) {
             TabScreen(vm) {
+                item("head") { ScreenHeader("Leave", modifier = Modifier.padding(horizontal = 4.dp).enter(0)) }
                 when (onboardingPage) {
                     "intro" -> {
                         item("hero") {
