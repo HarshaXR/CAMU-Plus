@@ -1,0 +1,185 @@
+package app.camuplus.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import app.camuplus.ui.Notice
+import app.camuplus.ui.theme.Camu
+import app.camuplus.ui.theme.Palette
+import dev.chrisbanes.haze.HazeProgressive
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import kotlinx.coroutines.delay
+import androidx.compose.animation.core.EaseOut
+
+val CardShape = RoundedCornerShape(28.dp)
+val InnerShape = RoundedCornerShape(18.dp)
+val Capsule = RoundedCornerShape(percent = 50)
+
+/** The rim of a glass surface: bright where light hits (top-left), fading away (bottom-right). No shadow. */
+fun rimBrush(p: Palette) = Brush.linearGradient(
+    0f to p.glassEdgeHi, 0.45f to p.glassEdgeLo, 1f to p.glassEdgeHi.copy(alpha = p.glassEdgeHi.alpha * 0.35f),
+    start = Offset.Zero, end = Offset.Infinite,
+)
+
+/**
+ * Frosted glass for content cards. These sit over the soft, static color field, which is already
+ * as smooth as a Gaussian blur would make it, so no live blur is needed (and nothing can shimmer while scrolling).
+ */
+@Composable
+fun Modifier.glass(shape: Shape = CardShape, fill: Color = Camu.colors.glassFill): Modifier {
+    val p = Camu.colors
+    return this
+        .clip(shape)
+        .background(Brush.verticalGradient(listOf(fill, fill.copy(alpha = fill.alpha * 0.72f))))
+        .border(1.dp, rimBrush(p), shape)
+}
+
+@Composable
+fun GlassCard(
+    modifier: Modifier = Modifier,
+    shape: Shape = CardShape,
+    padding: Dp = 20.dp,
+    content: @Composable BoxScope.() -> Unit,
+) = Box(modifier.glass(shape).padding(padding), content = content)
+
+/** Live backdrop blur for floating chrome (nav bar, toast): content really blurs as it passes under. */
+@Composable
+fun Modifier.liquidGlass(state: HazeState, shape: Shape = Capsule): Modifier {
+    val p = Camu.colors
+    return this
+        .clip(shape)
+        .hazeEffect(
+            state = state,
+            style = HazeStyle(
+                backgroundColor = p.canvas,
+                tints = listOf(HazeTint(p.chromeTint)),
+                blurRadius = 26.dp,
+                noiseFactor = 0.04f,
+                fallbackTint = HazeTint(p.canvas.copy(alpha = 0.92f)),
+            ),
+        )
+        .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = if (p.dark) 0.06f else 0.22f), Color.Transparent)))
+        .border(1.dp, rimBrush(p), shape)
+}
+
+/**
+ * The background: a flat, calm canvas with a single soft highlight lifting the top, like even light
+ * from above. No coloured gradient and nothing that shifts — the glass surfaces carry the depth.
+ */
+@Composable
+fun AmbientField(modifier: Modifier = Modifier) {
+    val p = Camu.colors
+    val highlight = if (p.dark) Color.White.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.55f)
+    val settle = if (p.dark) Color.Black.copy(alpha = 0.18f) else p.ink.copy(alpha = 0.035f)
+    Canvas(modifier.fillMaxSize().background(p.canvas)) {
+        val w = size.width; val h = size.height
+        drawRect(
+            Brush.radialGradient(
+                listOf(highlight, Color.Transparent),
+                center = Offset(w * 0.5f, h * -0.08f), radius = w * 1.15f,
+            ),
+        )
+        drawRect(Brush.verticalGradient(0.78f to Color.Transparent, 1f to settle))
+    }
+}
+
+/** Progressive blur where content meets the status bar: full blur at the very top, fading to none. */
+@Composable
+fun TopEdgeBlur(state: HazeState, modifier: Modifier = Modifier) {
+    val p = Camu.colors
+    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    // Reaches under the persistent CAMU+ wordmark, then fades into the content below it.
+    Box(
+        modifier.fillMaxWidth().height(top + 92.dp).hazeEffect(
+            state = state,
+            style = HazeStyle(backgroundColor = p.canvas, tints = listOf(HazeTint(p.canvas.copy(alpha = 0.35f))), blurRadius = 18.dp, noiseFactor = 0f),
+        ) {
+            progressive = HazeProgressive.verticalGradient(easing = EaseOut, startIntensity = 1f, endIntensity = 0f)
+            fallbackTint = HazeTint(p.canvas.copy(alpha = 0.7f))
+            mask = null
+        }
+    )
+}
+
+/** Progressive blur behind the nav bar, rising from the bottom edge. */
+@Composable
+fun BottomEdgeBlur(state: HazeState, modifier: Modifier = Modifier) {
+    val p = Camu.colors
+    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    Box(
+        modifier.fillMaxWidth().height(bottom + 118.dp).hazeEffect(
+            state = state,
+            style = HazeStyle(backgroundColor = p.canvas, tints = listOf(HazeTint(p.canvas.copy(alpha = 0.3f))), blurRadius = 22.dp, noiseFactor = 0f),
+        ) {
+            progressive = HazeProgressive.verticalGradient(easing = androidx.compose.animation.core.EaseIn, startIntensity = 0f, endIntensity = 1f)
+            fallbackTint = HazeTint(p.canvas.copy(alpha = 0.7f))
+        }
+    )
+}
+
+/** Glass toast that drops from the top and leaves the way it came. */
+@Composable
+fun BoxScope.NoticeToast(notice: Notice?, state: HazeState, onDone: () -> Unit) {
+    var shown by remember { mutableStateOf<Notice?>(null) }
+    var visible by remember { mutableStateOf(false) }
+    val haptics = rememberHaptics()
+    LaunchedEffect(notice?.id) {
+        if (notice != null) {
+            shown = notice; visible = true
+            if (notice.positive) haptics.confirm() else haptics.reject()
+            delay(3200); visible = false; delay(400); onDone()
+        }
+    }
+    AnimatedVisibility(
+        visible = visible && shown != null,
+        modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 8.dp, start = 20.dp, end = 20.dp),
+        enter = slideInVertically(calm()) { -it } + fadeIn(calm()) + scaleIn(calm(), 0.9f, TransformOrigin(0.5f, 0f)),
+        exit = slideOutVertically(calm()) { -it } + fadeOut(calm()) + scaleOut(calm(), 0.9f, TransformOrigin(0.5f, 0f)),
+    ) {
+        val p = Camu.colors
+        val n = shown ?: return@AnimatedVisibility
+        Box(Modifier.liquidGlass(state, RoundedCornerShape(22.dp)).padding(horizontal = 18.dp, vertical = 13.dp)) {
+            Text(n.text, style = Camu.type.bodyStrong, color = if (n.positive) p.ink else p.bad)
+        }
+    }
+}

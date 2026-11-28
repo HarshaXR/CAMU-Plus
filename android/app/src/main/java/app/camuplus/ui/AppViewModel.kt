@@ -1,0 +1,159 @@
+package app.camuplus.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import app.camuplus.data.AppUpdate
+import app.camuplus.data.GatePass
+import app.camuplus.data.LeaveRecord
+import app.camuplus.data.LoginResult
+import app.camuplus.data.Prefs
+import app.camuplus.data.Repository
+import app.camuplus.data.SessionExpired
+import app.camuplus.data.UpdateChecker
+import app.camuplus.sync.SyncWorker
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+enum class SyncState { Idle, Syncing, Failed, SignedOut }
+
+/** One-off message for the glass toast. */
+data class Notice(val text: String, val positive: Boolean = true, val id: Long = System.nanoTime())
+
+class AppViewModel(val repo: Repository) : ViewModel() {
+    val profile = repo.profile
+    val snapshot = repo.snapshot
+    val prefs: StateFlow<Prefs> = repo.settings.prefs
+    val parentEmail = repo.parentEmail
+
+    private val _sync = MutableStateFlow(SyncState.Idle)
+    val sync = _sync.asStateFlow()
+
+    private val _update = MutableStateFlow<AppUpdate?>(null)
+    val update = _update.asStateFlow()
+
+    private val _notice = MutableStateFlow<Notice?>(null)
+    val notice = _notice.asStateFlow()
+
+    private var refreshJob: Job? = null
+    private var lastUpdateCheck = 0L
+
+    fun onAppOpened() {
+        if (profile.value != null) refresh()
+        if (prefs.value.updateChecks && System.currentTimeMillis() - lastUpdateCheck > 6 * 3600_000L) {
+            lastUpdateCheck = System.currentTimeMillis()
+            viewModelScope.launch { _update.value = UpdateChecker.check() }
+        }
+    }
+
+    fun refresh() {
+        if (refreshJob?.isActive == true) return
+        refreshJob = viewModelScope.launch {
+            _sync.value = SyncState.Syncing
+            val r = repo.refresh()
+            if (r.isSuccess) _logs.value = emptyMap()   // reload per-subject logs after a sync
+            _sync.value = when {
+                r.isSuccess -> SyncState.Idle
+                r.exceptionOrNull() is SessionExpired -> SyncState.SignedOut
+                else -> SyncState.Failed
+            }
+            if (r.exceptionOrNull() is SessionExpired) {
+                _notice.value = Notice("Camu signed you out. Sign in again to keep syncing.", positive = false)
+            }
+        }
+    }
+
+    suspend fun login(email: String, password: String): String? {
+        val r = repo.login(email, password, prefs.value.keepSignedIn)
+        return when (r) {
+            is LoginResult.Ok -> { refresh(); null }
+            is LoginResult.Failed -> r.message
+        }
+    }
+
+    fun signOut() { repo.signOut(); _sync.value = SyncState.Idle }
+
+    fun updatePrefs(t: (Prefs) -> Prefs) {
+        val before = prefs.value
+        repo.settings.update(t)
+        val after = prefs.value
+        if (before.backgroundSync != after.backgroundSync) SyncWorker.schedule(repo.context, after.backgroundSync)
+        if (before.keepSignedIn && !after.keepSignedIn) repo.secure.student.clear()
+    }
+
+    // ---------- Parent ----------
+
+    private val _parentBusy = MutableStateFlow(false)
+    val parentBusy = _parentBusy.asStateFlow()
+
+    suspend fun linkParent(email: String, password: String): String? {
+        _parentBusy.value = true
+        val r = repo.linkParent(email, password)
+        _parentBusy.value = false
+        return when (r) {
+            is LoginResult.Ok -> { _notice.value = Notice("Parent account linked"); null }
+            is LoginResult.Failed -> r.message
+        }
+    }
+
+    fun unlinkParent() { repo.unlinkParent(); _notice.value = Notice("Parent account unlinked") }
+
+    // ---------- Attendance log ----------
+
+    private val _logs = MutableStateFlow<Map<String, List<app.camuplus.data.AttendanceClass>>>(emptyMap())
+    val logs = _logs.asStateFlow()
+    private val _logLoading = MutableStateFlow<Set<String>>(emptySet())
+    val logLoading = _logLoading.asStateFlow()
+
+    fun loadSubjectLog(subjectId: String) {
+        if (subjectId.isBlank() || _logs.value.containsKey(subjectId) || subjectId in _logLoading.value) return
+        viewModelScope.launch {
+            _logLoading.value = _logLoading.value + subjectId
+            repo.fetchAttendanceLog(subjectId).getOrNull()?.let { _logs.value = _logs.value + (subjectId to it) }
+            _logLoading.value = _logLoading.value - subjectId
+        }
+    }
+
+    fun cancelLeave(l: LeaveRecord) = viewModelScope.launch {
+        val r = repo.cancelLeave(l)
+        _notice.value = if (r.isSuccess) Notice("Leave cancelled") else Notice("Couldn't cancel that leave. Try again.", false)
+    }
+
+    /** Latest result per day from the last tap, so the card can show what happened to each day. */
+    private val _gateResults = MutableStateFlow<Map<java.time.LocalDate, GatePass.Outcome>>(emptyMap())
+    val gateResults = _gateResults.asStateFlow()
+
+    private val _gateSending = MutableStateFlow(false)
+    val gateSending = _gateSending.asStateFlow()
+
+    fun applyGatePass() = viewModelScope.launch {
+        val days = GatePass.plan(snapshot.value.leaves).filter { it.state == GatePass.State.ToSend }
+        if (days.isEmpty()) { _notice.value = Notice("This weekend is already covered"); return@launch }
+        _gateSending.value = true
+        val r = repo.applyWeekendGatePass(days, prefs.value.gatePassReason.ifBlank { GatePass.DEFAULT_REASON })
+        _gateSending.value = false
+        val results = r.getOrNull()
+        if (results == null) {
+            _notice.value = Notice(r.exceptionOrNull()?.message ?: "Couldn't send the gate passes.", false)
+            return@launch
+        }
+        _gateResults.value = results.associate { it.date to it.outcome }
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("EEE", java.util.Locale.ENGLISH)
+        val ok = results.filter { it.outcome !is GatePass.Outcome.Failed }
+        val bad = results.filter { it.outcome is GatePass.Outcome.Failed }
+        val okLabel = ok.joinToString(", ") { it.date.format(fmt) }
+        val allApproved = ok.isNotEmpty() && ok.all { it.approved }
+        _notice.value = when {
+            bad.isEmpty() && allApproved -> Notice("Gate passes sent and approved for $okLabel")
+            bad.isEmpty() -> Notice("Gate passes sent for $okLabel")
+            ok.isEmpty() -> Notice("No gate passes went through. ${(bad.first().outcome as GatePass.Outcome.Failed).why}.", false)
+            else -> Notice("Sent $okLabel. ${bad.joinToString(", ") { it.date.format(fmt) }} didn't go through.", false)
+        }
+    }
+
+    fun consumeNotice() { _notice.value = null }
+
+    fun setUpdate(u: AppUpdate) { _update.value = u }
+}

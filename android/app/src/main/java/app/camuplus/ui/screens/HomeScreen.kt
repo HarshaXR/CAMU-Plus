@@ -1,0 +1,314 @@
+package app.camuplus.ui.screens
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.tween
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.camuplus.data.Attendance
+import app.camuplus.data.ClassPeriod
+import app.camuplus.data.GatePass
+import app.camuplus.data.LeaveRecord
+import app.camuplus.ui.AppViewModel
+import app.camuplus.ui.SyncState
+import app.camuplus.ui.Tab
+import app.camuplus.ui.TabScreen
+import app.camuplus.ui.components.ButtonKind
+import app.camuplus.ui.components.CamuButton
+import app.camuplus.ui.components.Capsule
+import app.camuplus.ui.components.GlassCard
+import app.camuplus.ui.components.Meter
+import app.camuplus.ui.components.SectionTitle
+import app.camuplus.ui.components.StatusChip
+import app.camuplus.ui.components.countUp
+import app.camuplus.ui.components.enter
+import app.camuplus.ui.components.pressScale
+import app.camuplus.ui.components.sentence
+import app.camuplus.ui.components.statusColor
+import app.camuplus.ui.theme.Camu
+import java.time.Duration
+import java.time.LocalDate
+import java.time.LocalDateTime
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
+
+private data class HomeTip(val title: String, val description: String)
+
+private val homeTips = listOf(
+    HomeTip("Automatic Approval", "Link a parent account to enable automatic approval for eligible requests."),
+    HomeTip("Automatic Application", "Enable automatic weekend gate-pass applications in Leave to have them submitted for you."),
+    HomeTip("Home screen widget", "Add the Camu+ attendance widget to see your attendance at a glance."),
+)
+
+@Composable
+fun HomeScreen(vm: AppViewModel, go: (Tab) -> Unit) {
+    val profile by vm.profile.collectAsStateWithLifecycle()
+    val snap by vm.snapshot.collectAsStateWithLifecycle()
+    val sync by vm.sync.collectAsStateWithLifecycle()
+    val update by vm.update.collectAsStateWithLifecycle()
+    val now = rememberNow()
+    val p = Camu.colors
+    val uri = LocalUriHandler.current
+
+    TabScreen(vm) {
+        item("head") {
+            Column(Modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp).enter(0)) {
+                Text(fmtDayLong(now.toLocalDate()), style = Camu.type.label, color = p.inkSoft)
+                Text(
+                    "${greeting(now.toLocalTime())}, ${profile?.lastName?.ifBlank { null } ?: profile?.firstName ?: ""}",
+                    style = Camu.type.title, color = p.ink,
+                )
+                Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val (dot, label) = when (sync) {
+                        SyncState.Syncing -> p.warn to "Syncing with Camu…"
+                        SyncState.Failed -> p.bad to "Offline. Showing saved data."
+                        SyncState.SignedOut -> p.bad to "Signed out of Camu"
+                        SyncState.Idle -> p.good to ago(snap.syncedAt)
+                    }
+                    Box(Modifier.size(7.dp).clip(Capsule).background(dot))
+                    Text(label, style = Camu.type.caption, color = p.inkSoft, modifier = Modifier.padding(start = 8.dp))
+                }
+            }
+        }
+
+        update?.let { u ->
+            item("update") {
+                GlassCard(Modifier.fillMaxWidth().enter(1)) {
+                    Column {
+                        Text("Camu+ ${u.version} is ready", style = Camu.type.heading, color = p.ink)
+                        if (u.notes.isNotBlank()) Text(u.notes, style = Camu.type.caption, color = p.inkSoft, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                        CamuButton("Download update", { uri.openUri(u.downloadUrl) }, Modifier.padding(top = 14.dp),
+                            explanation = "Opens the new APK on GitHub. Install it over this one; your sign-in stays.")
+                    }
+                }
+            }
+        }
+
+        item("attendance") { AttendanceHero(snap.attendance, Modifier.enter(2)) { go(Tab.Attendance) } }
+
+        item("next-title") { SectionTitle("Up next", Modifier.enter(3)) }
+        val next = nextClasses(snap.classes, now)
+        if (next.isEmpty()) {
+            item("next-empty") {
+                GlassCard(Modifier.fillMaxWidth().enter(4)) {
+                    Text(
+                        if (snap.syncedAt == 0L) "Your timetable shows up after the first sync."
+                        else "You're all caught up.",
+                        style = Camu.type.body, color = p.inkSoft,
+                    )
+                }
+            }
+        } else next.forEachIndexed { i, c ->
+            item("next-$i") { ClassCard(c, now, Modifier.enter(4 + i)) }
+        }
+
+        item("leave-title") { SectionTitle("Leave", Modifier.enter(6)) }
+        item("leave") { LeaveSummary(snap.leaves, Modifier.enter(7)) { go(Tab.Leave) } }
+        item("tips") { TipsCard() }
+    }
+}
+
+@Composable
+private fun TipsCard() {
+    val p = Camu.colors
+    var activeTip by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(6_000)
+            activeTip = (activeTip + 1) % homeTips.size
+        }
+    }
+
+    GlassCard(Modifier.fillMaxWidth(), padding = 16.dp) {
+        Column {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Tips", style = Camu.type.heading, color = p.ink, modifier = Modifier.weight(1f))
+                Row(
+                    Modifier.semantics { contentDescription = "Tip ${activeTip + 1} of ${homeTips.size}" },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    homeTips.indices.forEach { index ->
+                        Box(
+                            Modifier
+                                .padding(start = if (index == 0) 0.dp else 5.dp)
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(if (index == activeTip) p.ink else p.inkFaint),
+                        )
+                    }
+                }
+            }
+            AnimatedContent(
+                targetState = activeTip,
+                transitionSpec = {
+                    (fadeIn(tween(300)) + slideInVertically(tween(300)) { it / 10 }) togetherWith
+                        (fadeOut(tween(220)) + slideOutVertically(tween(220)) { -it / 10 })
+                },
+                label = "home-tip",
+            ) { tipIndex ->
+                val tip = homeTips[tipIndex]
+                Column(Modifier.padding(top = 8.dp)) {
+                    Text(tip.title, style = Camu.type.bodyStrong, color = p.ink)
+                    Text(
+                        tip.description,
+                        style = Camu.type.caption,
+                        color = p.inkSoft,
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+fun nextClasses(all: List<ClassPeriod>, now: LocalDateTime): List<ClassPeriod> =
+    all.filter { (it.endAt() ?: return@filter false) > now }.take(2)
+
+@Composable
+private fun AttendanceHero(a: Attendance?, modifier: Modifier, open: () -> Unit) {
+    val p = Camu.colors
+    val src = remember { MutableInteractionSource() }
+    GlassCard(
+        modifier.fillMaxWidth().pressScale(src, 0.985f).clickable(src, indication = null, onClick = open),
+        padding = 22.dp,
+    ) {
+        if (a == null) {
+            Text("Attendance appears after the first sync.", style = Camu.type.body, color = p.inkSoft)
+            return@GlassCard
+        }
+        Column {
+            Row(verticalAlignment = Alignment.Bottom) {
+                val shown = countUp(a.percent.toFloat())
+                Text("${shown.roundToInt()}", style = Camu.type.hero, color = p.ink)
+                Text("%", style = Camu.type.number, color = p.inkSoft, modifier = Modifier.padding(bottom = 12.dp, start = 2.dp))
+                Column(Modifier.weight(1f).padding(bottom = 10.dp), horizontalAlignment = Alignment.End) {
+                    StatusChip(if (a.percent >= 75) "Above 75%" else "Below 75%", statusColor(a.percent))
+                    Text("${a.present} of ${a.total} classes", style = Camu.type.caption, color = p.inkSoft, modifier = Modifier.padding(top = 6.dp))
+                }
+            }
+            Meter(a.percent, Modifier.padding(top = 10.dp))
+            Text(a.margin.sentence(), style = Camu.type.bodyStrong, color = p.ink, modifier = Modifier.padding(top = 12.dp))
+            Text("Overall attendance. Tap for each subject.", style = Camu.type.caption, color = p.inkSoft, modifier = Modifier.padding(top = 4.dp))
+        }
+    }
+}
+
+@Composable
+fun ClassCard(c: ClassPeriod, now: LocalDateTime, modifier: Modifier = Modifier) {
+    val p = Camu.colors
+    val start = c.startAt(); val end = c.endAt()
+    val live = start != null && end != null && now >= start && now < end
+    GlassCard(modifier.fillMaxWidth().animateContentSize(), padding = 18.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.width(78.dp)) {
+                Text(fmtTime(c.start), style = Camu.type.label, color = p.ink)
+                Text(fmtTime(c.end), style = Camu.type.caption, color = p.inkSoft)
+            }
+            Box(Modifier.width(1.dp).height(40.dp).background(p.inkFaint))
+            Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                Text(c.subject, style = Camu.type.bodyStrong, color = p.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val where = listOfNotNull(c.room, c.teacher).joinToString(", ")
+                if (where.isNotBlank()) Text(where, style = Camu.type.caption, color = p.inkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val day = date(c.date)
+                if (!live && day != null && day != now.toLocalDate()) {
+                    Text(if (day == now.toLocalDate().plusDays(1)) "Tomorrow" else fmtDayShort(day), style = Camu.type.caption, color = p.inkSoft)
+                }
+                if (live) {
+                    val total = Duration.between(start, end).toMinutes().coerceAtLeast(1)
+                    val gone = Duration.between(start, now).toMinutes()
+                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        StatusChip("Now", p.good)
+                        LinearProgressIndicator(
+                            progress = { gone.toFloat() / total },
+                            modifier = Modifier.weight(1f).padding(start = 10.dp).height(4.dp).clip(Capsule),
+                            color = p.good, trackColor = p.inkFaint, strokeCap = StrokeCap.Round, gapSize = 0.dp,
+                            drawStopIndicator = {},
+                        )
+                        Text("${total - gone} min left", style = Camu.type.caption, color = p.inkSoft, modifier = Modifier.padding(start = 10.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LeaveSummary(leaves: List<LeaveRecord>, modifier: Modifier, open: () -> Unit) {
+    val p = Camu.colors
+    val today = LocalDate.now()
+    val upcoming = leaves.filter { it.status !in setOf("Cancelled", "Rejected", "Expired", "Completed") && (date(it.to) ?: today.minusDays(1)) >= today }
+        .minWithOrNull(compareBy({ it.from }, { it.fromTime }))
+    GlassCard(modifier.fillMaxWidth()) {
+        Column {
+            if (upcoming != null) {
+                val from = date(upcoming.from); val to = date(upcoming.to)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(upcoming.type, style = Camu.type.heading, color = p.ink)
+                        Text(
+                            if (from == to || to == null) listOfNotNull(from?.let(::fmtDayShort), upcoming.fromTime?.let { t -> "${fmtTime(t)} to ${upcoming.toTime?.let(::fmtTime).orEmpty()}" }).joinToString(", ")
+                            else "${from?.let(::fmtDayShort)} to ${fmtDayShort(to)}",
+                            style = Camu.type.body, color = p.inkSoft,
+                        )
+                    }
+                    LeaveStatusChip(upcoming.status)
+                }
+                if (upcoming.reason.isNotBlank()) Text(upcoming.reason, style = Camu.type.caption, color = p.inkSoft, modifier = Modifier.padding(top = 6.dp))
+            } else {
+                Text("No leave coming up", style = Camu.type.heading, color = p.ink)
+                val w = GatePass.weekend()
+                Text("Gate passes for ${fmtDayShort(w.first())} to ${fmtDayShort(w.last())} are one tap away.", style = Camu.type.body, color = p.inkSoft, modifier = Modifier.padding(top = 4.dp))
+            }
+            CamuButton("Open Leave", open, Modifier.padding(top = 14.dp), kind = ButtonKind.Glass)
+        }
+    }
+}
+
+@Composable
+fun LeaveStatusChip(status: String) {
+    val p = Camu.colors
+    val c: Color = when (status) {
+        "Approved" -> p.good
+        "Cancelled", "Rejected" -> p.inkSoft
+        else -> p.warn
+    }
+    StatusChip(status, c)
+}
+
