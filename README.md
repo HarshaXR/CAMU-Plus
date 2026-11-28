@@ -8,9 +8,9 @@
 
 <br>
 
-## One-click leave
+## Flagship: automatic leave
 
-Apply or review weekend gate passes and other leave requests in a few taps.
+Automatically apply weekend gate passes when outing opens, then link a parent account to approve them too. Prefer manual control? Send the full weekend in one tap.
 
 <p align="center">
   <img src="docs/images/readme/one-click-leave.png" alt="CAMU+ leave screen" width="320">
