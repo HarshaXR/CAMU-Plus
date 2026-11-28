@@ -10,17 +10,20 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.blur
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -75,29 +78,55 @@ fun LeaveScreen(vm: AppViewModel) {
     var onboardingPage by rememberSaveable { mutableStateOf(if (prefs.autoLeaveIntroSeen) "controls" else "intro") }
     val openAutoApprove = LocalOpenAutoApprove.current
 
-    TabScreen(vm) {
-        when (onboardingPage) {
-            "intro" -> {
-                item("hero") {
-                    AutoHero(
-                        title = "Meet\nAuto Leave",
-                        body = "Camu+ applies your weekend gate passes, Thursday to Sunday, in a single tap — or automatically once outing opens. Link a parent account to approve them too.",
-                        modifier = Modifier.padding(top = 4.dp).enter(0),
-                    )
-                }
-                item("continue") {
-                    CamuButton(
-                        "Continue",
-                        {
-                            vm.updatePrefs { it.copy(autoLeaveIntroSeen = true) }
-                            onboardingPage = if (parentEmail != null) "controls" else "approval"
-                        },
-                        Modifier.fillMaxWidth().enter(1),
-                    )
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().blur(if (onboardingPage == "approval") 24.dp else 0.dp)) {
+            TabScreen(vm) {
+                when (onboardingPage) {
+                    "intro" -> {
+                        item("hero") {
+                            AutoHero(
+                                title = "Meet\nAuto Leave",
+                                body = "Camu+ applies your weekend gate passes, Thursday to Sunday, in a single tap — or automatically once outing opens. Link a parent account to approve them too.",
+                                modifier = Modifier.padding(top = 4.dp).enter(0),
+                            )
+                        }
+                        item("continue") {
+                            CamuButton(
+                                "Continue",
+                                {
+                                    vm.updatePrefs { it.copy(autoLeaveIntroSeen = true) }
+                                    onboardingPage = if (parentEmail != null) "controls" else "approval"
+                                },
+                                Modifier.fillMaxWidth().enter(1),
+                            )
+                        }
+                    }
+                    else -> {
+                        item("gate") { GatePassCard(vm, Modifier.padding(top = 20.dp).enter(1)) }
+                        item("auto") { AutoApplyRow(vm, Modifier.enter(2)) }
+
+                        item("up-title") { SectionTitle("Coming up", Modifier.enter(3), detail = if (upcoming.isEmpty()) null else "${upcoming.size}") }
+                        if (upcoming.isEmpty()) item("up-empty") {
+                            GlassCard(Modifier.fillMaxWidth().enter(3)) { Text("Nothing planned. Your next weekend is free to claim.", style = Camu.type.body, color = p.inkSoft) }
+                        } else upcoming.forEachIndexed { i, l ->
+                            item("up-${l.id}") { LeaveCard(l, Modifier.enter(3 + i).animateItem(), onCancel = { vm.cancelLeave(l) }) }
+                        }
+
+                        if (past.isNotEmpty()) {
+                            item("past-title") { SectionTitle("History", Modifier.enter(6), detail = "${past.size} requests") }
+                            val shown = if (showAll) past else past.take(6)
+                            shown.forEachIndexed { i, l -> item("past-${l.id}") { LeaveCard(l, Modifier.enter(7 + i).animateItem(), onCancel = null) } }
+                            if (past.size > 6) item("more") {
+                                CamuButton(if (showAll) "Show less" else "Show all ${past.size}", { showAll = !showAll }, Modifier.enter(12), kind = ButtonKind.Glass)
+                            }
+                        }
+                    }
                 }
             }
-            "approval" -> item("parent-approval") {
-                GlassCard(Modifier.fillMaxWidth().padding(top = 4.dp).enter(0), padding = 22.dp) {
+        }
+        if (onboardingPage == "approval") {
+            Dialog(onDismissRequest = {}) {
+                GlassCard(Modifier.fillMaxWidth().padding(24.dp), padding = 22.dp) {
                     Column {
                         Text("Set up parent approval?", style = Camu.type.heading, color = p.ink)
                         Text(
@@ -119,26 +148,6 @@ fun LeaveScreen(vm: AppViewModel) {
                             Modifier.fillMaxWidth().padding(top = 10.dp),
                             kind = ButtonKind.Danger,
                         )
-                    }
-                }
-            }
-            else -> {
-                item("gate") { GatePassCard(vm, Modifier.padding(top = 20.dp).enter(1)) }
-                item("auto") { AutoApplyRow(vm, Modifier.enter(2)) }
-
-                item("up-title") { SectionTitle("Coming up", Modifier.enter(3), detail = if (upcoming.isEmpty()) null else "${upcoming.size}") }
-                if (upcoming.isEmpty()) item("up-empty") {
-                    GlassCard(Modifier.fillMaxWidth().enter(3)) { Text("Nothing planned. Your next weekend is free to claim.", style = Camu.type.body, color = p.inkSoft) }
-                } else upcoming.forEachIndexed { i, l ->
-                    item("up-${l.id}") { LeaveCard(l, Modifier.enter(3 + i).animateItem(), onCancel = { vm.cancelLeave(l) }) }
-                }
-
-                if (past.isNotEmpty()) {
-                    item("past-title") { SectionTitle("History", Modifier.enter(6), detail = "${past.size} requests") }
-                    val shown = if (showAll) past else past.take(6)
-                    shown.forEachIndexed { i, l -> item("past-${l.id}") { LeaveCard(l, Modifier.enter(7 + i).animateItem(), onCancel = null) } }
-                    if (past.size > 6) item("more") {
-                        CamuButton(if (showAll) "Show less" else "Show all ${past.size}", { showAll = !showAll }, Modifier.enter(12), kind = ButtonKind.Glass)
                     }
                 }
             }

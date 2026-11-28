@@ -1,6 +1,5 @@
 package app.camuplus.ui.screens
 
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -25,12 +24,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,7 +56,6 @@ import app.camuplus.ui.components.enter
 import app.camuplus.ui.components.pressScale
 import app.camuplus.ui.theme.Camu
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
 
 /** Opens the full-screen Auto Approve page. Provided by the root. */
 val LocalOpenAutoApprove = compositionLocalOf<() -> Unit> { {} }
@@ -88,59 +83,6 @@ fun AutoHero(title: String, body: String, modifier: Modifier = Modifier) {
 }
 
 private fun Double.em() = androidx.compose.ui.unit.TextUnit(this.toFloat(), androidx.compose.ui.unit.TextUnitType.Em)
-
-@Composable
-private fun AutoApproveHero(title: String, body: String, modifier: Modifier = Modifier) {
-    val p = Camu.colors
-    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        AutoApprovalPreview()
-        Gap(18)
-        StatusChip("BETA", p.inkSoft)
-        Gap(14)
-        Text(
-            title,
-            style = Camu.type.title.copy(fontSize = 40.sp, lineHeight = 43.sp, letterSpacing = (-0.03).em()),
-            color = p.ink, textAlign = TextAlign.Center,
-        )
-        Gap(14)
-        Text(body, style = Camu.type.body, color = p.inkSoft, textAlign = TextAlign.Center)
-    }
-}
-
-@Composable
-private fun AutoApprovalPreview() {
-    val p = Camu.colors
-    var approved by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(1800)
-            approved = true
-            delay(1800)
-            approved = false
-        }
-    }
-    GlassCard(Modifier.fillMaxWidth(), padding = 18.dp) {
-        Crossfade(targetState = approved, label = "approvalPreview") { isApproved ->
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (isApproved) {
-                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = p.good, modifier = Modifier.size(22.dp))
-                } else {
-                    CircularProgressIndicator(Modifier.size(20.dp), color = p.inkSoft, strokeWidth = 2.dp)
-                }
-                Text(
-                    if (isApproved) "Leave approved" else "Leave applied",
-                    style = Camu.type.bodyStrong,
-                    color = p.ink,
-                    modifier = Modifier.padding(start = 12.dp),
-                )
-            }
-        }
-    }
-}
 
 /** The parent login form — linked state or the email/password fields. Used on the Auto Approve page. */
 @Composable
@@ -184,6 +126,7 @@ fun ParentForm(vm: AppViewModel, modifier: Modifier = Modifier) {
 @Composable
 fun AutoApprovePage(vm: AppViewModel, onBack: () -> Unit) {
     val p = Camu.colors
+    var continued by rememberSaveable { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(p.canvas)) {
         StaggerHost("auto-approve") {
             Column(
@@ -205,13 +148,17 @@ fun AutoApprovePage(vm: AppViewModel, onBack: () -> Unit) {
                     )
                 }
                 Gap(10)
-                AutoApproveHero(
+                AutoHero(
                     title = "Meet\nAuto Approve",
                     body = "Link your parent's Camu account to have your weekend outings approved automatically when you apply — no waiting, no second device.",
                     modifier = Modifier.enter(0),
                 )
-                Gap(26)
-                ParentForm(vm, Modifier.enter(1))
+                if (continued) {
+                    Gap(26)
+                    ParentForm(vm, Modifier.enter(1))
+                } else {
+                    CamuButton("Continue", { continued = true }, Modifier.fillMaxWidth().padding(top = 26.dp).enter(1))
+                }
                 Gap(30)
             }
         }

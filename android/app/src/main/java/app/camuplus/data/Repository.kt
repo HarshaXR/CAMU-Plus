@@ -174,6 +174,7 @@ class Repository(val context: Context) {
                 withContext(Dispatchers.IO) {
                     cacheFile.writeText(CamuJson.encodeToString(Snapshot.serializer(), s))
                     app.camuplus.widget.AttendanceWidget.updateAll(context)
+                    app.camuplus.widget.TimetableWidget.updateAll(context)
                 }
             }
         }
