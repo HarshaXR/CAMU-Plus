@@ -128,7 +128,11 @@ fun SettingsScreen(vm: AppViewModel) {
         item("parent") {
             GlassCard(Modifier.fillMaxWidth().enter(4)) {
                 Column {
-                    CamuButton("Automatic parent approvals", openAutoApprove, kind = ButtonKind.Glass)
+                    CamuButton(
+                        if (parentEmail != null) "Manage Automatic Approvals" else "Set Up Automatic Approvals",
+                        openAutoApprove,
+                        kind = ButtonKind.Primary,
+                    )
                     Text(
                         if (parentEmail != null) "Linked · $parentEmail" else "Approve your weekend leaves automatically with a parent account.",
                         style = Camu.type.caption, color = if (parentEmail != null) p.good else p.inkSoft,
