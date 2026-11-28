@@ -32,7 +32,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.camuplus.R
 import app.camuplus.ui.AppViewModel
 import app.camuplus.ui.components.ButtonKind
@@ -41,7 +40,6 @@ import app.camuplus.ui.components.Capsule
 import app.camuplus.ui.components.Gap
 import app.camuplus.ui.components.GlassCard
 import app.camuplus.ui.components.GlassField
-import app.camuplus.ui.components.ToggleRow
 import app.camuplus.ui.components.enter
 import app.camuplus.ui.components.rememberHaptics
 import app.camuplus.ui.theme.Camu
@@ -50,7 +48,6 @@ import kotlinx.coroutines.launch
 @Composable
 fun LoginScreen(vm: AppViewModel) {
     val p = Camu.colors
-    val prefs by vm.prefs.collectAsStateWithLifecycle()
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -85,13 +82,6 @@ fun LoginScreen(vm: AppViewModel) {
                 GlassField(email, { email = it; error = null }, "Camu email", keyboard = KeyboardType.Email)
                 Gap(14)
                 GlassField(password, { password = it; error = null }, "Password", password = true)
-                Gap(8)
-                ToggleRow(
-                    "Keep me signed in",
-                    "Saves your password encrypted on this phone so Camu+ can sign back in when Camu's session ends.",
-                    prefs.keepSignedIn,
-                    { v -> vm.updatePrefs { it.copy(keepSignedIn = v) } },
-                )
                 AnimatedVisibility(error != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
                     Text(error.orEmpty(), style = Camu.type.caption, color = p.bad, modifier = Modifier.padding(top = 8.dp, start = 4.dp))
                 }

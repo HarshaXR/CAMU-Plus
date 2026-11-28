@@ -26,8 +26,21 @@ data class Profile(
     val courseCode: String?,
     val semester: String?,
     val photoId: String?,
+    val photoPath: String? = null,
     val tzOffset: Int = 330,         // minutes; Camu sends it with each gate pass
+    val stats: List<ProfileStat> = emptyList(),
 )
+
+@Serializable
+data class ProfileStat(val label: String, val value: String)
+
+sealed interface ProfilePhotoState {
+    data object Idle : ProfilePhotoState
+    data object Loading : ProfilePhotoState
+    data class Ready(val path: String) : ProfilePhotoState
+    data object Unavailable : ProfilePhotoState
+    data object Failed : ProfilePhotoState
+}
 
 @Serializable
 data class SubjectAttendance(
@@ -107,6 +120,8 @@ data class LeaveRecord(
     val passTypeId: String? = null, // Camu's id for the gate pass type
     val fromTime: String? = null,   // HH:mm (gate passes)
     val toTime: String? = null,
+    val parentStatus: String? = null, // gate passes: Submitted / Approved / Rejected / ...
+    val wardenStatus: String? = null,
 )
 
 @Serializable

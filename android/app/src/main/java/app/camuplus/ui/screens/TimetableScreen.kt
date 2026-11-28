@@ -26,14 +26,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.platform.LocalDensity
+import app.camuplus.ui.components.LocalStagger
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,7 +73,8 @@ fun TimetableScreen(vm: AppViewModel) {
     val today = now.toLocalDate()
     val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
     val days = remember(monday) { (0L until 14L).map { monday.plusDays(it) } }
-    var selected by rememberSaveable { mutableStateOf(today.toString()) }
+    // Plain remember: the tab is recomposed fresh on every visit, so the selection resets to today.
+    var selected by remember { mutableStateOf(today.toString()) }
     val sel = LocalDate.parse(selected)
     val byDay = remember(snap.classes) { snap.classes.groupBy { it.date } }
 
@@ -123,7 +130,20 @@ private fun DayStrip(
 ) {
     val p = Camu.colors
     val haptics = rememberHaptics()
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = (days.indexOf(today) - 2).coerceAtLeast(0))
+    val todayIndex = days.indexOf(today).coerceAtLeast(0)
+    val startIndex = (todayIndex - 2).coerceAtLeast(0)
+    // Not saveable on purpose: each visit starts from today rather than the last scroll position.
+    val list = remember { LazyListState(firstVisibleItemIndex = startIndex) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { list.layoutInfo.viewportSize.width }.first { it > 0 }
+        list.scrollToItem(todayIndex)
+        val info = list.layoutInfo
+        val item = info.visibleItemsInfo.firstOrNull { it.index == todayIndex } ?: return@LaunchedEffect
+        val vpCenter = (info.viewportStartOffset + info.viewportEndOffset) / 2f
+        list.scrollBy(item.offset + item.size / 2f - vpCenter)
+    }
+    val stagger = LocalStagger.current
+    val rise = with(LocalDensity.current) { 10.dp.toPx() }
     LazyRow(
         state = list,
         modifier = modifier.fillMaxWidth(),
@@ -132,6 +152,14 @@ private fun DayStrip(
     ) {
         itemsIndexed(days, key = { _, d -> d.toString() }) { i, d ->
             val active = d == selected
+            // Staggered entrance per visit; capsules scrolled into view after the entrance just appear.
+            val appear = remember { Animatable(if (stagger == null || stagger.settled) 1f else 0f) }
+            LaunchedEffect(Unit) {
+                if (appear.value < 1f) {
+                    delay(120L + (i - startIndex).coerceIn(0, 8) * 35L)
+                    appear.animateTo(1f, calm())
+                }
+            }
             val src = remember { MutableInteractionSource() }
             val fg by animateColorAsState(if (active) p.canvas else p.ink, calm(), label = "dayFg")
             val bg by animateColorAsState(if (active) p.ink else Color.Transparent, calm(), label = "dayBg")
@@ -152,9 +180,11 @@ private fun DayStrip(
                     .height(74.dp)
                     .graphicsLayer {
                         val t = edge.value
-                        val s = lerp(1f, 0.72f, t)
+                        val a = appear.value
+                        val s = lerp(1f, 0.72f, t) * lerp(0.92f, 1f, a)
                         scaleX = s; scaleY = s
-                        alpha = lerp(1f, 0.45f, t)
+                        alpha = lerp(1f, 0.45f, t) * a
+                        translationY = (1f - a) * rise
                     }
                     .pressScale(src, 0.92f)
                     .glass(InnerShape)

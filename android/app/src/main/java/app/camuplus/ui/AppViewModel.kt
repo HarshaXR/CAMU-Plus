@@ -10,6 +10,8 @@ import app.camuplus.data.Prefs
 import app.camuplus.data.Repository
 import app.camuplus.data.SessionExpired
 import app.camuplus.data.UpdateChecker
+import app.camuplus.data.UpdateDownload
+import app.camuplus.data.UpdateInstaller
 import app.camuplus.sync.SyncWorker
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,7 +47,7 @@ class AppViewModel(val repo: Repository) : ViewModel() {
         if (profile.value != null) refresh()
         if (prefs.value.updateChecks && System.currentTimeMillis() - lastUpdateCheck > 6 * 3600_000L) {
             lastUpdateCheck = System.currentTimeMillis()
-            viewModelScope.launch { _update.value = UpdateChecker.check() }
+            viewModelScope.launch { UpdateChecker.check()?.let { _update.value = it } }
         }
     }
 
@@ -67,7 +69,7 @@ class AppViewModel(val repo: Repository) : ViewModel() {
     }
 
     suspend fun login(email: String, password: String): String? {
-        val r = repo.login(email, password, prefs.value.keepSignedIn)
+        val r = repo.login(email, password)
         return when (r) {
             is LoginResult.Ok -> { refresh(); null }
             is LoginResult.Failed -> r.message
@@ -81,7 +83,6 @@ class AppViewModel(val repo: Repository) : ViewModel() {
         repo.settings.update(t)
         val after = prefs.value
         if (before.backgroundSync != after.backgroundSync) SyncWorker.schedule(repo.context, after.backgroundSync)
-        if (before.keepSignedIn && !after.keepSignedIn) repo.secure.student.clear()
     }
 
     // ---------- Parent ----------
@@ -130,8 +131,8 @@ class AppViewModel(val repo: Repository) : ViewModel() {
     val gateSending = _gateSending.asStateFlow()
 
     fun applyGatePass() = viewModelScope.launch {
-        val days = GatePass.plan(snapshot.value.leaves).filter { it.state == GatePass.State.ToSend }
-        if (days.isEmpty()) { _notice.value = Notice("This weekend is already covered"); return@launch }
+        val days = GatePass.plan(snapshot.value.leaves, prefs.value.schedule).filter { it.state == GatePass.State.ToSend }
+        if (days.isEmpty()) { _notice.value = Notice("Leaves already applied for this week"); return@launch }
         _gateSending.value = true
         val r = repo.applyWeekendGatePass(days, prefs.value.gatePassReason.ifBlank { GatePass.DEFAULT_REASON })
         _gateSending.value = false
@@ -157,6 +158,36 @@ class AppViewModel(val repo: Repository) : ViewModel() {
     fun consumeNotice() { _notice.value = null }
 
     fun setUpdate(u: AppUpdate) { _update.value = u }
+
+    private val _download = MutableStateFlow<UpdateDownload>(UpdateDownload.Idle)
+    val download = _download.asStateFlow()
+    private var downloadJob: Job? = null
+
+    /** Downloads the release APK in the background; the dialog shows progress and then offers Install. */
+    fun downloadUpdate(u: AppUpdate) {
+        if (downloadJob?.isActive == true) return
+        _download.value = UpdateDownload.Downloading(null)
+        downloadJob = viewModelScope.launch {
+            _download.value = try {
+                UpdateDownload.Ready(UpdateInstaller.download(repo.context, u.downloadUrl) { _download.value = UpdateDownload.Downloading(it) })
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                UpdateDownload.Failed(e.message ?: "Download failed")
+            }
+        }
+    }
+
+    /** Returns false when Android first needs the "install unknown apps" permission (its settings page is opened). */
+    fun installUpdate(): Boolean {
+        val ready = _download.value as? UpdateDownload.Ready ?: return false
+        if (!UpdateInstaller.canInstall(repo.context)) {
+            UpdateInstaller.openInstallPermission(repo.context)
+            return false
+        }
+        UpdateInstaller.install(repo.context, ready.file)
+        return true
+    }
 
     fun isUpdateDismissed(version: String): Boolean =
         updateDismissals.getString("dismissed_version", null) == version

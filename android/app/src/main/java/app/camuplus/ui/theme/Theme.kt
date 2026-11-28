@@ -39,6 +39,8 @@ data class Palette(
     val sky: Color,
     val sand: Color,
     val sage: Color,
+    /** Opaque surface for bottom sheets and drawers; in dark it lifts just off the black canvas. */
+    val sheet: Color,
 )
 
 val LightPalette = Palette(
@@ -57,27 +59,33 @@ val LightPalette = Palette(
     sky = Color(0xFFA9CBEA),
     sand = Color(0xFFEBD3AE),
     sage = Color(0xFFB5DCC9),
+    sheet = Color(0xFFE9EEF1),
 )
 
+/** Dark is true OLED black: neutral near-black glass, so off pixels stay off. */
 val DarkPalette = Palette(
     dark = true,
-    canvas = Color(0xFF0D1318),
+    canvas = Color.Black,
     ink = Color(0xFFEAF0F4),
     inkSoft = Color(0xFF97A6B2),
     inkFaint = Color(0x2EEAF0F4),
-    glassFill = Color(0x17FFFFFF),
-    glassEdgeHi = Color(0x40FFFFFF),
-    glassEdgeLo = Color(0x0DFFFFFF),
-    chromeTint = Color(0x4D121A21),
+    glassFill = Color(0x14FFFFFF),
+    glassEdgeHi = Color(0x33FFFFFF),
+    glassEdgeLo = Color(0x0AFFFFFF),
+    chromeTint = Color(0x66000000),
     good = Color(0xFF4CC9A6),
     warn = Color(0xFFE3A948),
     bad = Color(0xFFF06A52),
-    sky = Color(0xFF1C3852),
-    sand = Color(0xFF43341F),
-    sage = Color(0xFF1B4434),
+    sky = Color(0xFF111111),
+    sand = Color(0xFF141414),
+    sage = Color(0xFF101010),
+    sheet = Color(0xFF1C1C1E),
 )
 
 val LocalPalette = staticCompositionLocalOf { LightPalette }
+
+/** Battery saver: glass surfaces draw solid instead of live-blurring what is behind them. */
+val LocalBatterySaver = staticCompositionLocalOf { false }
 
 /**
  * Allo (Josh Puckett, OFL): one variable family for everything. Three axes do the work:

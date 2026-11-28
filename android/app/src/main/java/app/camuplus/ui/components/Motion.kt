@@ -1,5 +1,9 @@
 package app.camuplus.ui.components
 
+import android.content.Context
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -18,6 +22,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
@@ -78,18 +83,58 @@ fun Modifier.pressScale(source: MutableInteractionSource, pressed: Float = 0.965
 
 val LocalHapticsOn = staticCompositionLocalOf { true }
 
-class Haptics(private val on: Boolean, private val fb: androidx.compose.ui.hapticfeedback.HapticFeedback) {
-    fun tick() { if (on) fb.performHapticFeedback(HapticFeedbackType.SegmentTick) }
-    fun toggle(onState: Boolean) { if (on) fb.performHapticFeedback(if (onState) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff) }
-    fun confirm() { if (on) fb.performHapticFeedback(HapticFeedbackType.Confirm) }
-    fun reject() { if (on) fb.performHapticFeedback(HapticFeedbackType.Reject) }
+class Haptics(
+    private val on: Boolean,
+    private val fb: androidx.compose.ui.hapticfeedback.HapticFeedback,
+    private val vibrator: Vibrator?,
+) {
+    private var slideStep = 0
+
+    private fun pulse(duration: Long, amplitude: Int) {
+        if (!on) return
+        val device = vibrator?.takeIf { it.hasVibrator() }
+        if (device != null) {
+            device.vibrate(VibrationEffect.createOneShot(duration, amplitude.coerceIn(1, 255)))
+        } else {
+            fb.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+    }
+
+    fun tick() { pulse(24, 180) }
+    fun toggle(onState: Boolean) { pulse(if (onState) 32 else 26, if (onState) 220 else 190) }
+    fun confirm() {
+        if (on && vibrator?.hasVibrator() == true) {
+            vibrator.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 28, 30, 42), intArrayOf(0, 200, 0, 235), -1))
+        } else if (on) {
+            fb.performHapticFeedback(HapticFeedbackType.Confirm)
+        }
+    }
+    fun reject() { pulse(48, 225) }
+
+    /** Emits one stronger pulse at each drag milestone; call with 0 after a reset. */
+    fun slideProgress(progress: Float) {
+        if (progress <= 0.01f) {
+            slideStep = 0
+            return
+        }
+        val step = (progress.coerceIn(0f, 1f) * 5).toInt().coerceAtMost(5)
+        if (step > slideStep) {
+            slideStep = step
+            pulse(12L + step * 4L, 90 + step * 32)
+        }
+    }
 }
 
 @Composable
 fun rememberHaptics(): Haptics {
     val fb = LocalHapticFeedback.current
     val on = LocalHapticsOn.current
-    return remember(fb, on) { Haptics(on, fb) }
+    val context = LocalContext.current
+    val vibrator = remember(context) { context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator }
+    val systemEnabled = remember(context) {
+        Settings.System.getInt(context.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) != 0
+    }
+    return remember(fb, on, vibrator, systemEnabled) { Haptics(on && systemEnabled, fb, vibrator) }
 }
 
 // ---------- Numbers ----------

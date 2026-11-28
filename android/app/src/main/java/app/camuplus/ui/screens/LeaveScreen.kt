@@ -10,7 +10,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.ui.draw.blur
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,10 +58,10 @@ import app.camuplus.ui.components.GlassCard
 import app.camuplus.ui.components.InnerShape
 import app.camuplus.ui.components.RowGap
 import app.camuplus.ui.components.ScreenHeader
-import app.camuplus.ui.components.SectionTitle
 import app.camuplus.ui.components.StatusChip
 import app.camuplus.ui.components.ToggleRow
 import app.camuplus.ui.components.calm
+import app.camuplus.ui.components.camuBlur
 import app.camuplus.ui.components.enter
 import app.camuplus.ui.components.pressScale
 import app.camuplus.ui.components.rememberHaptics
@@ -63,32 +72,31 @@ import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
 
-private val Done = setOf("Cancelled", "Rejected", "Expired", "Completed")
-
 @Composable
 fun LeaveScreen(vm: AppViewModel) {
     val snap by vm.snapshot.collectAsStateWithLifecycle()
     val parentEmail by vm.parentEmail.collectAsStateWithLifecycle()
     val prefs by vm.prefs.collectAsStateWithLifecycle()
     val p = Camu.colors
-    val today = LocalDate.now()
-    val upcoming = snap.leaves.filter { it.status !in Done && (date(it.to) ?: today.minusDays(1)) >= today }
-        .sortedWith(compareBy({ it.from }, { it.fromTime }))
-    val past = snap.leaves.filter { it !in upcoming }
-    var showAll by rememberSaveable { mutableStateOf(false) }
     var onboardingPage by rememberSaveable { mutableStateOf(if (prefs.autoLeaveIntroSeen) "controls" else "intro") }
     val openAutoApprove = LocalOpenAutoApprove.current
+    val openHelp = LocalOpenAutoLeaveHelp.current
+    val openHistory = LocalOpenLeaveHistory.current
 
+    var askingParent by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().blur(if (onboardingPage == "approval") 24.dp else 0.dp)) {
+        val backdropBlur by animateDpAsState(if (onboardingPage == "approval" || askingParent) 24.dp else 0.dp, calm(), label = "leaveBlur")
+        Box(Modifier.fillMaxSize().camuBlur(backdropBlur)) {
             TabScreen(vm) {
-                item("head") { ScreenHeader("Leave", modifier = Modifier.padding(horizontal = 4.dp).enter(0)) }
+                item("head") {
+                    ScreenHeader("Leave", modifier = Modifier.padding(horizontal = 4.dp).enter(0), trailing = { HelpButton(openHelp) })
+                }
                 when (onboardingPage) {
                     "intro" -> {
                         item("hero") {
                             AutoHero(
                                 title = "Meet\nAuto Leave",
-                                body = "Camu+ applies your weekend gate passes, Thursday to Sunday, in a single tap — or automatically once outing opens. Link a parent account to approve them too.",
+                                body = "Camu+ applies your gate passes for the week in a single tap — or automatically once outing opens. Link a parent account to approve them too.",
                                 modifier = Modifier.padding(top = 4.dp).enter(0),
                             )
                         }
@@ -105,23 +113,10 @@ fun LeaveScreen(vm: AppViewModel) {
                     }
                     else -> {
                         item("gate") { GatePassCard(vm, Modifier.padding(top = 20.dp).enter(1)) }
-                        item("auto") { AutoApplyRow(vm, Modifier.enter(2)) }
+                        item("auto") { AutoApplyRow(vm, Modifier.enter(2)) { askingParent = it } }
 
-                        item("up-title") { SectionTitle("Coming up", Modifier.enter(3), detail = if (upcoming.isEmpty()) null else "${upcoming.size}") }
-                        if (upcoming.isEmpty()) item("up-empty") {
-                            GlassCard(Modifier.fillMaxWidth().enter(3)) { Text("Nothing planned. Your next weekend is free to claim.", style = Camu.type.body, color = p.inkSoft) }
-                        } else upcoming.forEachIndexed { i, l ->
-                            item("up-${l.id}") { LeaveCard(l, Modifier.enter(3 + i).animateItem(), onCancel = { vm.cancelLeave(l) }) }
-                        }
-
-                        if (past.isNotEmpty()) {
-                            item("past-title") { SectionTitle("History", Modifier.enter(6), detail = "${past.size} requests") }
-                            val shown = if (showAll) past else past.take(6)
-                            shown.forEachIndexed { i, l -> item("past-${l.id}") { LeaveCard(l, Modifier.enter(7 + i).animateItem(), onCancel = null) } }
-                            if (past.size > 6) item("more") {
-                                CamuButton(if (showAll) "Show less" else "Show all ${past.size}", { showAll = !showAll }, Modifier.enter(12), kind = ButtonKind.Glass)
-                            }
-                        }
+                        item("advanced") { AdvancedAutoLeaveSection(vm, Modifier.enter(3)) }
+                        item("history") { HistoryRow(snap.leaves.size, openHistory, Modifier.enter(4)) }
                     }
                 }
             }
@@ -136,7 +131,7 @@ fun LeaveScreen(vm: AppViewModel) {
                             style = Camu.type.body, color = p.inkSoft, modifier = Modifier.padding(top = 10.dp),
                         )
                         Text(
-                            "You can also turn on parent approval later in Settings.",
+                            "You can also turn on parent approval later in Profile.",
                             style = Camu.type.caption, color = p.inkSoft, modifier = Modifier.padding(top = 8.dp),
                         )
                         CamuButton(
@@ -159,7 +154,8 @@ fun LeaveScreen(vm: AppViewModel) {
 
 /**
  * One tap: a 2-second fill you can stop by tapping again, then one Week End Gate Pass goes out
- * for each remaining day, Thursday to Sunday, 6 AM to 9 PM. The pause only catches accidental taps.
+ * for each remaining Auto Leave day this week, at the times set in the user's schedule.
+ * The pause only catches accidental taps.
  */
 @Composable
 private fun GatePassCard(vm: AppViewModel, modifier: Modifier) {
@@ -167,8 +163,9 @@ private fun GatePassCard(vm: AppViewModel, modifier: Modifier) {
     val snap by vm.snapshot.collectAsStateWithLifecycle()
     val results by vm.gateResults.collectAsStateWithLifecycle()
     val sending by vm.gateSending.collectAsStateWithLifecycle()
+    val prefs by vm.prefs.collectAsStateWithLifecycle()
     val now = rememberNow()
-    val plan = remember(snap.leaves, now) { GatePass.plan(snap.leaves, now) }
+    val plan = remember(snap.leaves, prefs.schedule, now) { GatePass.plan(snap.leaves, prefs.schedule, now) }
     val toSend = plan.count { it.state == GatePass.State.ToSend }
 
     val scope = rememberCoroutineScope()
@@ -181,12 +178,19 @@ private fun GatePassCard(vm: AppViewModel, modifier: Modifier) {
 
     GlassCard(modifier.fillMaxWidth(), padding = 22.dp) {
         Column {
-            Text("This weekend", style = Camu.type.heading, color = p.ink)
+            Text("This week", style = Camu.type.heading, color = p.ink)
 
-            Column(Modifier.padding(top = 16.dp).clip(InnerShape).background(p.inkFaint.copy(alpha = p.inkFaint.alpha * 0.5f))) {
-                plan.forEachIndexed { i, d ->
-                    DayRow(d, results[d.date])
-                    if (i < plan.lastIndex) Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(1.dp).background(p.inkFaint))
+            if (plan.isEmpty()) {
+                Text(
+                    "No Auto Leave days selected. Pick days in Advanced auto leave options.",
+                    style = Camu.type.caption, color = p.inkSoft, modifier = Modifier.padding(top = 10.dp),
+                )
+            } else {
+                Column(Modifier.padding(top = 16.dp).clip(InnerShape).background(p.inkFaint.copy(alpha = p.inkFaint.alpha * 0.5f))) {
+                    plan.forEachIndexed { i, d ->
+                        DayRow(d, results[d.date])
+                        if (i < plan.lastIndex) Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(1.dp).background(p.inkFaint))
+                    }
                 }
             }
 
@@ -222,7 +226,7 @@ private fun GatePassCard(vm: AppViewModel, modifier: Modifier) {
                 else Text(
                     when {
                         armed -> "Sending in a moment… tap to stop"
-                        toSend == 0 -> "This weekend is covered"
+                        toSend == 0 -> "Leaves Applied"
                         toSend == 1 -> "Apply 1 gate pass"
                         else -> "Apply $toSend gate passes"
                     },
@@ -234,15 +238,103 @@ private fun GatePassCard(vm: AppViewModel, modifier: Modifier) {
 }
 
 @Composable
-private fun AutoApplyRow(vm: AppViewModel, modifier: Modifier) {
+private fun AutoApplyRow(vm: AppViewModel, modifier: Modifier, onAskingChange: (Boolean) -> Unit) {
+    val p = Camu.colors
     val prefs by vm.prefs.collectAsStateWithLifecycle()
+    val parentEmail by vm.parentEmail.collectAsStateWithLifecycle()
+    val openAutoApprove = LocalOpenAutoApprove.current
+    var askParent by remember { mutableStateOf(false) }
+    // The dialog has its own window, so LeaveScreen blurs the page behind it.
+    LaunchedEffect(askParent) { onAskingChange(askParent) }
     GlassCard(modifier.fillMaxWidth(), padding = 16.dp) {
-        ToggleRow(
-            "Automatic application",
-            "Sends the weekend's gate passes on their own once outing opens, so you never miss the window.",
-            prefs.autoApply,
-            { v -> vm.updatePrefs { it.copy(autoApply = v) } },
-        )
+        Column {
+            ToggleRow(
+                "Automatic application",
+                "Sends this week's gate passes on their own once outing opens, so you never miss the window.",
+                prefs.autoApply,
+                { v -> vm.updatePrefs { it.copy(autoApply = v) } },
+            )
+            Box(Modifier.padding(vertical = 12.dp).fillMaxWidth().height(1.dp).background(p.inkFaint))
+            ToggleRow(
+                "Automatic approval",
+                "Approves each pass from your linked parent account the moment it's sent.",
+                prefs.autoApprove && parentEmail != null,
+                { v ->
+                    when {
+                        !v -> vm.updatePrefs { it.copy(autoApprove = false) }
+                        vm.parentEmail.value == null -> askParent = true
+                        else -> vm.updatePrefs { it.copy(autoApprove = true) }
+                    }
+                },
+            )
+        }
+    }
+    if (askParent) {
+        Dialog(onDismissRequest = { askParent = false }) {
+            GlassCard(Modifier.fillMaxWidth().padding(24.dp), padding = 22.dp) {
+                Column {
+                    Text("Parent login needed", style = Camu.type.heading, color = p.ink)
+                    Text(
+                        "Auto approval works through your parent's Camu account. Add a parent login in Profile to turn it on.",
+                        style = Camu.type.body, color = p.inkSoft, modifier = Modifier.padding(top = 10.dp),
+                    )
+                    CamuButton(
+                        "Add parent login",
+                        {
+                            askParent = false
+                            vm.updatePrefs { it.copy(autoApprove = true) }
+                            openAutoApprove()
+                        },
+                        Modifier.fillMaxWidth().padding(top = 18.dp),
+                    )
+                    CamuButton(
+                        "Not now",
+                        { askParent = false },
+                        Modifier.fillMaxWidth().padding(top = 10.dp),
+                        kind = ButtonKind.Glass,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HelpButton(onClick: () -> Unit) {
+    val p = Camu.colors
+    val src = remember { MutableInteractionSource() }
+    Box(
+        Modifier
+            .size(30.dp)
+            .pressScale(src)
+            .clip(CircleShape)
+            .background(p.inkFaint)
+            .clickable(src, indication = null, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "What is Auto Leave" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("?", style = Camu.type.bodyStrong, color = p.ink)
+    }
+}
+
+@Composable
+private fun HistoryRow(count: Int, onOpen: () -> Unit, modifier: Modifier) {
+    val p = Camu.colors
+    val src = remember { MutableInteractionSource() }
+    GlassCard(
+        modifier
+            .fillMaxWidth()
+            .pressScale(src)
+            .clickable(src, indication = null, role = Role.Button, onClick = onOpen),
+        padding = 18.dp,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("History", style = Camu.type.heading, color = p.ink)
+                Text("$count requests", style = Camu.type.caption, color = p.inkSoft)
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = p.inkSoft)
+        }
     }
 }
 
@@ -253,17 +345,25 @@ private fun DayRow(d: GatePass.Day, result: GatePass.Outcome?) {
         result is GatePass.Outcome.Sent -> "Sent" to p.good
         result is GatePass.Outcome.AlreadyHad -> "Already on Camu" to p.good
         result is GatePass.Outcome.Failed -> result.why to p.bad
-        d.state == GatePass.State.AlreadyApplied -> "Applied" to p.good
+        d.state == GatePass.State.AlreadyApplied -> approvalLabel(d.leave)
         d.state == GatePass.State.Over -> "Over" to p.inkSoft
         else -> "Will send" to p.ink
     }
     val tint by animateColorAsState(color, calm(), label = "dayState")
     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(
-                "${d.date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)} ${d.date.dayOfMonth} ${d.date.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)}",
-                style = Camu.type.bodyStrong, color = if (d.state == GatePass.State.Over) p.inkSoft else p.ink,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${d.date.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.ENGLISH)} ${d.date.dayOfMonth} ${d.date.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)}",
+                    style = Camu.type.bodyStrong, color = if (d.state == GatePass.State.Over) p.inkSoft else p.ink,
+                )
+                if (d.date == LocalDate.now()) {
+                    Text(
+                        "Today", style = Camu.type.caption, color = p.canvas,
+                        modifier = Modifier.padding(start = 8.dp).clip(Capsule).background(p.ink).padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
             Text("${fmtTime(d.out)} to ${fmtTime(d.back)}", style = Camu.type.caption, color = p.inkSoft)
         }
         RowGap(10)
@@ -271,8 +371,23 @@ private fun DayRow(d: GatePass.Day, result: GatePass.Outcome?) {
     }
 }
 
+/** Server-side approval state of a pass already on Camu; parent approval counts as approved. */
 @Composable
-private fun LeaveCard(l: LeaveRecord, modifier: Modifier, onCancel: (() -> Unit)?) {
+private fun approvalLabel(leave: LeaveRecord?): Pair<String, Color> {
+    val p = Camu.colors
+    val statuses = listOfNotNull(leave?.status, leave?.parentStatus)
+    return when {
+        // Camu's overall status moves on to Completed/Expired after the day, even if a parent approved it.
+        leave?.status == "Completed" -> "Completed" to p.inkSoft
+        leave?.status == "Expired" -> "Expired" to p.inkSoft
+        "Rejected" in statuses -> "Rejected" to p.bad
+        "Approved" in statuses -> "Approved" to p.good
+        else -> "Awaiting approval" to p.warn
+    }
+}
+
+@Composable
+internal fun LeaveCard(l: LeaveRecord, modifier: Modifier, onCancel: (() -> Unit)?) {
     val p = Camu.colors
     var confirm by remember { mutableStateOf(false) }
     val from = date(l.from); val to = date(l.to)

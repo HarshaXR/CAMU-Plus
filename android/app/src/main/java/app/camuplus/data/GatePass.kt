@@ -7,7 +7,7 @@ import java.time.LocalTime
 import java.time.temporal.TemporalAdjusters
 
 /**
- * The fixed weekend routine: one Week End Gate Pass per day, Thursday to Sunday, 6:00 AM to 9:00 PM.
+ * The Auto Leave routine: one Week End Gate Pass per enabled day of the week, at that day's out/back times.
  * Woxsen's weekend pass is a per-day pass, matching how you've always applied it.
  */
 object GatePass {
@@ -17,7 +17,8 @@ object GatePass {
     val OUT: LocalTime = LocalTime.of(6, 0)
     val BACK: LocalTime = LocalTime.of(21, 0)
 
-    data class Day(val date: LocalDate, val out: LocalTime, val back: LocalTime, val state: State)
+    /** [leave] is the Camu record covering this day when [state] is [State.AlreadyApplied]. */
+    data class Day(val date: LocalDate, val out: LocalTime, val back: LocalTime, val state: State, val leave: LeaveRecord? = null)
 
     enum class State { ToSend, AlreadyApplied, Over }
 
@@ -29,38 +30,48 @@ object GatePass {
 
     data class DayResult(val date: LocalDate, val outcome: Outcome, val approved: Boolean = false)
 
-    /** Thu–Sun of this weekend while it lasts (from Thursday through Sunday 9 PM), otherwise the coming one. */
-    fun weekend(now: LocalDateTime = LocalDateTime.now()): List<LocalDate> {
+    /**
+     * This week's (Monday to Sunday) Auto Leave days, in order. Once every one of them is over
+     * (a past date, or today after its back time), next week's days instead. Empty if no day is enabled.
+     */
+    fun week(schedule: List<DaySchedule>, now: LocalDateTime = LocalDateTime.now()): List<LocalDate> {
+        val enabled = schedule.filter { it.enabled }.sortedBy { it.day }
+        if (enabled.isEmpty()) return emptyList()
         val today = now.toLocalDate()
-        val inWeekend = today.dayOfWeek >= DayOfWeek.THURSDAY && !(today.dayOfWeek == DayOfWeek.SUNDAY && now.toLocalTime() >= BACK)
-        val thu = if (inWeekend) today.with(TemporalAdjusters.previousOrSame(DayOfWeek.THURSDAY))
-        else today.with(TemporalAdjusters.next(DayOfWeek.THURSDAY))
-        return (0L..3L).map { thu.plusDays(it) }
+        val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val thisWeek = enabled.map { monday.plusDays(it.day.value - 1L) to it }
+        val allOver = thisWeek.all { (d, s) -> d < today || (d == today && now.toLocalTime() >= s.back) }
+        return if (allOver) thisWeek.map { it.first.plusWeeks(1) } else thisWeek.map { it.first }
     }
 
     /**
-     * Each day of the weekend and what one tap will do with it.
+     * Each of this week's Auto Leave days and what one tap will do with it.
      * Days already covered by a live weekend pass are left alone, and days that are over are skipped.
      * For today, a start time that has passed moves to the next quarter hour (Camu rejects past start times).
      */
-    fun plan(leaves: List<LeaveRecord>, now: LocalDateTime = LocalDateTime.now()): List<Day> = weekend(now).map { d ->
-        val covered = leaves.firstOrNull {
-            it.isGatePass && it.passCode == TYPE_CODE && it.from == d.toString() &&
-                it.status !in setOf("Cancelled", "Rejected")
+    fun plan(leaves: List<LeaveRecord>, schedule: List<DaySchedule>, now: LocalDateTime = LocalDateTime.now()): List<Day> =
+        week(schedule, now).map { d ->
+            val s = schedule.firstOrNull { it.day == d.dayOfWeek }
+            val dayOut = s?.out ?: OUT
+            val dayBack = s?.back ?: BACK
+            val covered = leaves.firstOrNull {
+                it.isGatePass && it.passCode == TYPE_CODE && it.from == d.toString() &&
+                    it.status !in setOf("Cancelled", "Rejected")
+            }
+            val today = d == now.toLocalDate()
+            val out = if (today && now.toLocalTime() >= dayOut) nextQuarter(now.toLocalTime()) else dayOut
+            when {
+                covered != null -> Day(
+                    d,
+                    covered.fromTime?.let { runCatching { LocalTime.parse(it) }.getOrNull() } ?: dayOut,
+                    covered.toTime?.let { runCatching { LocalTime.parse(it) }.getOrNull() } ?: dayBack,
+                    State.AlreadyApplied,
+                    covered,
+                )
+                d < now.toLocalDate() || (today && out >= dayBack.minusMinutes(30)) -> Day(d, dayOut, dayBack, State.Over)
+                else -> Day(d, out, dayBack, State.ToSend)
+            }
         }
-        val today = d == now.toLocalDate()
-        val out = if (today && now.toLocalTime() >= OUT) nextQuarter(now.toLocalTime()) else OUT
-        when {
-            covered != null -> Day(
-                d,
-                covered.fromTime?.let { runCatching { LocalTime.parse(it) }.getOrNull() } ?: OUT,
-                covered.toTime?.let { runCatching { LocalTime.parse(it) }.getOrNull() } ?: BACK,
-                State.AlreadyApplied,
-            )
-            d < now.toLocalDate() || (today && out >= BACK.minusMinutes(30)) -> Day(d, OUT, BACK, State.Over)
-            else -> Day(d, out, BACK, State.ToSend)
-        }
-    }
 
     private fun nextQuarter(t: LocalTime): LocalTime {
         val m = ((t.hour * 60 + t.minute) / 15 + 1) * 15

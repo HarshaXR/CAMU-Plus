@@ -48,6 +48,7 @@ import androidx.compose.animation.core.tween
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.camuplus.data.Attendance
 import app.camuplus.data.ClassPeriod
+import app.camuplus.data.DaySchedule
 import app.camuplus.data.GatePass
 import app.camuplus.data.LeaveRecord
 import app.camuplus.ui.AppViewModel
@@ -88,6 +89,7 @@ fun HomeScreen(vm: AppViewModel, go: (Tab) -> Unit) {
     val snap by vm.snapshot.collectAsStateWithLifecycle()
     val sync by vm.sync.collectAsStateWithLifecycle()
     val update by vm.update.collectAsStateWithLifecycle()
+    val prefs by vm.prefs.collectAsStateWithLifecycle()
     val now = rememberNow()
     val p = Camu.colors
     val uri = LocalUriHandler.current
@@ -149,7 +151,7 @@ fun HomeScreen(vm: AppViewModel, go: (Tab) -> Unit) {
         }
 
         item("leave-title") { SectionTitle("Leave", Modifier.enter(6)) }
-        item("leave") { LeaveSummary(snap.leaves, Modifier.enter(7)) { go(Tab.Leave) } }
+        item("leave") { LeaveSummary(snap.leaves, prefs.schedule, Modifier.enter(7)) { go(Tab.Leave) } }
         item("tips") { TipsCard() }
     }
 }
@@ -313,7 +315,7 @@ fun ClassCard(c: ClassPeriod, now: LocalDateTime, modifier: Modifier = Modifier)
 }
 
 @Composable
-private fun LeaveSummary(leaves: List<LeaveRecord>, modifier: Modifier, open: () -> Unit) {
+private fun LeaveSummary(leaves: List<LeaveRecord>, schedule: List<DaySchedule>, modifier: Modifier, open: () -> Unit) {
     val p = Camu.colors
     val today = LocalDate.now()
     val upcoming = leaves.filter { it.status !in setOf("Cancelled", "Rejected", "Expired", "Completed") && (date(it.to) ?: today.minusDays(1)) >= today }
@@ -336,8 +338,12 @@ private fun LeaveSummary(leaves: List<LeaveRecord>, modifier: Modifier, open: ()
                 if (upcoming.reason.isNotBlank()) Text(upcoming.reason, style = Camu.type.caption, color = p.inkSoft, modifier = Modifier.padding(top = 6.dp))
             } else {
                 Text("No leave coming up", style = Camu.type.heading, color = p.ink)
-                val w = GatePass.weekend()
-                Text("Gate passes for ${fmtDayShort(w.first())} to ${fmtDayShort(w.last())} are one tap away.", style = Camu.type.body, color = p.inkSoft, modifier = Modifier.padding(top = 4.dp))
+                val w = GatePass.week(schedule)
+                if (w.isNotEmpty()) Text(
+                    if (w.size == 1) "A gate pass for ${fmtDayShort(w.first())} is one tap away."
+                    else "Gate passes for ${fmtDayShort(w.first())} to ${fmtDayShort(w.last())} are one tap away.",
+                    style = Camu.type.body, color = p.inkSoft, modifier = Modifier.padding(top = 4.dp),
+                )
             }
             CamuButton("Open Leave", open, Modifier.padding(top = 14.dp), kind = ButtonKind.Glass)
         }

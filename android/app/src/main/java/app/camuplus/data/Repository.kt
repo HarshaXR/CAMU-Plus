@@ -1,9 +1,11 @@
 package app.camuplus.data
 
 import android.content.Context
+import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -11,11 +13,18 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.File
+import java.security.MessageDigest
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.time.temporal.TemporalAdjusters
 
 sealed interface LoginResult {
@@ -32,9 +41,13 @@ class Repository(val context: Context) {
     private val cacheFile = File(context.filesDir, "snapshot.json")
     private val profileFile = File(context.filesDir, "profile.json")
     private val mutex = Mutex()
+    private val photoMutex = Mutex()
 
     private val _profile = MutableStateFlow(readProfile())
     val profile: StateFlow<Profile?> = _profile.asStateFlow()
+
+    private val _profilePhoto = MutableStateFlow(initialPhotoState())
+    val profilePhoto: StateFlow<ProfilePhotoState> = _profilePhoto.asStateFlow()
 
     private val _snapshot = MutableStateFlow(readSnapshot())
     val snapshot: StateFlow<Snapshot> = _snapshot.asStateFlow()
@@ -45,7 +58,7 @@ class Repository(val context: Context) {
 
     // ---------- Auth ----------
 
-    suspend fun login(email: String, password: String, remember: Boolean): LoginResult {
+    suspend fun login(email: String, password: String): LoginResult {
         val resp = try { api.login(email.trim(), password) } catch (e: Exception) {
             return LoginResult.Failed("Couldn't reach Camu. Check your connection and try again.")
         }
@@ -78,18 +91,27 @@ class Repository(val context: Context) {
             course = pg["CrName"].str(), courseCode = pg["CrCode"].str(), semester = pg["SemName"].str(),
             photoId = pg["PhotoImgID"].str(),
             tzOffset = pg["tzOfst"].num()?.toInt() ?: 330,
+            stats = profileStats(pg),
         )
+        secure.student.save(email.trim(), password)
         profileFile.writeText(CamuJson.encodeToString(Profile.serializer(), profile))
         _profile.value = profile
-        if (remember) secure.student.save(email.trim(), password) else secure.student.clear()
+        _profilePhoto.value = if (profile.photoId.isNullOrBlank()) ProfilePhotoState.Unavailable
+            else ProfilePhotoState.Idle
+        loadProfilePhoto(profile)
         return LoginResult.Ok
     }
 
     fun signOut() {
         api.clearSession(); secure.student.clear()
         unlinkParent()
+        _profile.value?.let { p ->
+            p.photoPath?.let { File(it).delete() }
+            p.photoId?.let { photoCacheFile(it).delete() }
+        }
         profileFile.delete(); cacheFile.delete()
         _profile.value = null; _snapshot.value = Snapshot()
+        _profilePhoto.value = ProfilePhotoState.Unavailable
     }
 
     /** Runs [block]; if Camu's session expired and we have saved credentials, signs in again once and retries. */
@@ -97,7 +119,7 @@ class Repository(val context: Context) {
         val p = _profile.value ?: throw SessionExpired()
         return try { block(p) } catch (e: SessionExpired) {
             val (email, pwd) = secure.student.load() ?: throw e
-            if (login(email, pwd, remember = true) !is LoginResult.Ok) throw e
+            if (login(email, pwd) !is LoginResult.Ok) throw e
             block(_profile.value!!)
         }
     }
@@ -167,7 +189,9 @@ class Repository(val context: Context) {
                     val att = async { fetchAttendance(p) }
                     val tt = async { fetchTimetable(p) }
                     val lv = async { fetchLeaves(p) }
+                    val photo = async { loadProfilePhoto(p) }
                     Snapshot(att.await(), tt.await(), lv.await(), System.currentTimeMillis())
+                        .also { photo.await() }
                 }
             }.also { s ->
                 _snapshot.value = s
@@ -243,6 +267,8 @@ class Repository(val context: Context) {
                     reason = l["rson"].str()?.trim().orEmpty(),
                     from = fr.take(10), to = to.take(10),
                     status = gateStatus(l["status"].str()),
+                    parentStatus = l["prntAp"].str()?.let(::gateStatus),
+                    wardenStatus = l["stfAp"].str()?.let(::gateStatus),
                     periods = null, isGatePass = true,
                     passCode = l["passTyCode"].str(), passTypeId = l["passTy"].str(),
                     // Camu stores the campus wall-clock time marked as UTC, so read the digits as-is.
@@ -333,15 +359,16 @@ class Repository(val context: Context) {
         }
         refresh()
 
-        // If a parent is linked, approve each pass that now exists for these days.
+        // If a parent is linked and auto-approve is on, approve each pass that now exists for these days.
         val stu = _profile.value
         val parentId = if (secure.parent.has() && stu != null) parentLoginId() else null
-        val approved = if (parentId != null && stu != null) {
+        val approved = if (parentId != null && stu != null && settings.prefs.value.autoApprove) {
             results.map { r ->
                 val wantsApproval = r.outcome is GatePass.Outcome.Sent || r.outcome is GatePass.Outcome.AlreadyHad
                 if (!wantsApproval) return@map r
                 val pass = _snapshot.value.leaves.firstOrNull {
-                    it.isGatePass && it.passCode == GatePass.TYPE_CODE && it.from == r.date.toString() && it.status == "Submitted"
+                    it.isGatePass && it.passCode == GatePass.TYPE_CODE && it.from == r.date.toString() &&
+                        it.status == "Submitted" && (it.parentStatus == null || it.parentStatus == "Submitted")
                 } ?: return@map r
                 r.copy(approved = approveAsParent(pass.id, stu.stuId, parentId))
             }
@@ -356,7 +383,7 @@ class Repository(val context: Context) {
      */
     suspend fun autoApplyIfDue() {
         if (!settings.prefs.value.autoApply || _profile.value == null) return
-        val plan = GatePass.plan(_snapshot.value.leaves).filter { it.state == GatePass.State.ToSend }
+        val plan = GatePass.plan(_snapshot.value.leaves, settings.prefs.value.schedule).filter { it.state == GatePass.State.ToSend }
         if (plan.isEmpty()) return
         applyWeekendGatePass(plan, settings.prefs.value.gatePassReason.ifBlank { GatePass.DEFAULT_REASON })
     }
@@ -373,9 +400,107 @@ class Repository(val context: Context) {
 
     // ---------- Cache ----------
 
+    private fun initialPhotoState(): ProfilePhotoState {
+        val p = _profile.value ?: return ProfilePhotoState.Unavailable
+        val path = p.photoPath?.takeIf { File(it).isFile }
+        return when {
+            path != null -> ProfilePhotoState.Ready(path)
+            p.photoId.isNullOrBlank() -> ProfilePhotoState.Unavailable
+            else -> ProfilePhotoState.Idle
+        }
+    }
+
+    /** Loads the authenticated profile attachment without making profile/sign-in success depend on it. */
+    private suspend fun loadProfilePhoto(p: Profile) = photoMutex.withLock {
+        if (p.photoId.isNullOrBlank()) {
+            if (_profile.value?.loginId == p.loginId) _profilePhoto.value = ProfilePhotoState.Unavailable
+            return@withLock
+        }
+        if (_profile.value?.let { it.loginId == p.loginId && it.photoId == p.photoId } != true) return@withLock
+
+        val existingPath = p.photoPath?.takeIf { File(it).isFile && File(it).length() > 0L }
+        if (existingPath != null) {
+            _profilePhoto.value = ProfilePhotoState.Ready(existingPath)
+            return@withLock
+        }
+
+        _profilePhoto.value = ProfilePhotoState.Loading
+        try {
+            val target = photoCacheFile(p.photoId)
+            if (!target.isFile || target.length() == 0L) {
+                val bytes = api.getBytes("/image_attachment/get/${Uri.encode(p.photoId)}")
+                if (bytes.isEmpty()) throw CamuError("Camu returned an empty profile image")
+                withContext(Dispatchers.IO) {
+                    val temp = File(target.parentFile, "${target.name}.tmp")
+                    temp.writeBytes(bytes)
+                    if (!temp.renameTo(target)) {
+                        target.writeBytes(bytes)
+                        temp.delete()
+                    }
+                }
+            }
+            if (target.length() == 0L) throw CamuError("Camu returned an empty profile image")
+            val path = target.absolutePath
+            val updated = p.copy(photoPath = path)
+            if (_profile.value?.let { it.loginId == p.loginId && it.photoId == p.photoId } == true) {
+                profileFile.writeText(CamuJson.encodeToString(Profile.serializer(), updated))
+                _profile.value = updated
+                _profilePhoto.value = ProfilePhotoState.Ready(path)
+            }
+        } catch (e: CancellationException) {
+            _profilePhoto.value = ProfilePhotoState.Idle
+            throw e
+        } catch (_: Exception) {
+            _profilePhoto.value = ProfilePhotoState.Failed
+        }
+    }
+
+    private fun photoCacheFile(photoId: String): File {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(photoId.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return File(context.filesDir, "profile-photo-$digest")
+    }
+
     private fun readProfile(): Profile? = runCatching {
         CamuJson.decodeFromString(Profile.serializer(), profileFile.readText())
     }.getOrNull()
+
+    /** The "About you" facts Camu's profile page shows. Family, address, phone, ID and income fields are left out on purpose. */
+    private fun profileStats(pg: JsonElement?): List<ProfileStat> {
+        val tz = pg["tzOfst"].num()?.toInt() ?: 330
+        fun value(key: String): String? {
+            val p = pg[key] as? JsonPrimitive ?: return null
+            if (!p.isString) p.booleanOrNull?.let { return if (it) "Yes" else "No" }
+            return p.str()?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        fun date(key: String): String? = value(key)?.let { raw ->
+            val fmt = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
+            // Camu stores local midnight as UTC, so shift back to the campus offset before taking the day.
+            runCatching {
+                OffsetDateTime.parse(raw).withOffsetSameInstant(ZoneOffset.ofTotalSeconds(tz * 60)).format(fmt)
+            }.recoverCatching { LocalDate.parse(raw.take(10)).format(fmt) }.getOrDefault(raw)
+        }
+        return listOfNotNull(
+            value("AdmNum")?.let { ProfileStat("Admission no.", it) },
+            value("AplnNum")?.let { ProfileStat("Roll no.", it) },
+            value("PrName")?.let { ProfileStat("Programme", it) },
+            value("CrName")?.let { ProfileStat("Course", it) },
+            value("DepName")?.let { ProfileStat("Department", it) },
+            value("SemName")?.let { ProfileStat("Semester", it) },
+            value("AcYrNm")?.let { ProfileStat("Academic year", it) },
+            date("AdmDt")?.let { ProfileStat("Admitted", it) },
+            value("intakeNme")?.let { ProfileStat("Intake", it) },
+            value("InName")?.let { ProfileStat("Institution", it) },
+            value("stustatus")?.let { ProfileStat("Status", it) },
+            value("Backlog")?.let { ProfileStat("Backlogs", it) },
+            value("Gen")?.let { ProfileStat("Gender", it) },
+            date("DOB")?.let { ProfileStat("Date of birth", it) },
+            (value("BloGrp") ?: value("BloGp"))?.let { ProfileStat("Blood group", it) },
+            value("Natnl")?.let { ProfileStat("Nationality", it) },
+            value("HstleReq")?.let { ProfileStat("Hostel", it) },
+        )
+    }
 
     private fun readSnapshot(): Snapshot = runCatching {
         CamuJson.decodeFromString(Snapshot.serializer(), cacheFile.readText())

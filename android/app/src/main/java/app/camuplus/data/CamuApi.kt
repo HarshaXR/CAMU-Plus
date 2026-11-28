@@ -79,6 +79,15 @@ class CamuApi(context: Context, cookieStore: String = "cookies") {
         execute(Request.Builder().url(BASE + path).get().headers().build())
     }
 
+    suspend fun getBytes(path: String): ByteArray = withContext(Dispatchers.IO) {
+        client.newCall(Request.Builder().url(BASE + path).get().headers().build()).execute().use { r ->
+            if (r.code == 401 || r.isRedirect) throw SessionExpired()
+            val body = r.body
+            if (!r.isSuccessful) throw CamuError("Camu answered ${r.code}", body?.string())
+            body?.bytes() ?: throw CamuError("Camu returned an empty response")
+        }
+    }
+
     private fun Request.Builder.headers() = this
         .header("Accept", "application/json, text/plain, */*")
         .header("Origin", BASE)

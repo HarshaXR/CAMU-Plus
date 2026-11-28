@@ -47,7 +47,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
+import app.camuplus.ui.components.camuBlur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -56,7 +56,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.camuplus.ui.AppViewModel
 import app.camuplus.ui.components.ButtonKind
 import app.camuplus.ui.components.CamuButton
@@ -64,7 +63,6 @@ import app.camuplus.ui.components.Capsule
 import app.camuplus.ui.components.Gap
 import app.camuplus.ui.components.GlassCard
 import app.camuplus.ui.components.GlassField
-import app.camuplus.ui.components.ToggleRow
 import app.camuplus.ui.components.calm
 import app.camuplus.ui.components.enter
 import app.camuplus.ui.components.pressScale
@@ -83,7 +81,7 @@ fun OnboardingFlow(vm: AppViewModel) {
     Box(Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = step,
-            modifier = Modifier.blur(if (showPrivacy) 14.dp else 0.dp),
+            modifier = Modifier.camuBlur(if (showPrivacy) 14.dp else 0.dp),
             transitionSpec = {
                 val forward = targetState == Step.SignIn
                 val dir = if (forward) 1 else -1
@@ -145,7 +143,6 @@ private fun Welcome(onStart: () -> Unit) {
 @Composable
 private fun SignIn(vm: AppViewModel, onPrivacy: () -> Unit) {
     val p = Camu.colors
-    val prefs by vm.prefs.collectAsStateWithLifecycle()
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -171,11 +168,6 @@ private fun SignIn(vm: AppViewModel, onPrivacy: () -> Unit) {
                 GlassField(email, { email = it; error = null }, "Camu email", keyboard = KeyboardType.Email)
                 Gap(14)
                 GlassField(password, { password = it; error = null }, "Password", password = true)
-                Gap(8)
-                ToggleRow(
-                    "Keep me signed in", null, prefs.keepSignedIn,
-                    { v -> vm.updatePrefs { it.copy(keepSignedIn = v) } },
-                )
                 AnimatedVisibility(error != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
                     Text(error.orEmpty(), style = Camu.type.caption, color = p.bad, modifier = Modifier.padding(top = 8.dp, start = 4.dp))
                 }

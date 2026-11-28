@@ -1,5 +1,6 @@
 package app.camuplus
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -9,6 +10,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.activity.enableEdgeToEdge
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import app.camuplus.data.AppUpdate
 import app.camuplus.ui.AppViewModel
 import app.camuplus.ui.CamuRoot
 
@@ -30,6 +32,20 @@ class MainActivity : ComponentActivity() {
         if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         super.onCreate(savedInstanceState)
         setContent { CamuRoot(vm) }
+        showDemoUpdate(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        showDemoUpdate(intent)
+    }
+
+    /** Debug builds only: `adb shell am start -n app.camuplus/.MainActivity --ez demoUpdate true` shows the update dialog. */
+    private fun showDemoUpdate(intent: Intent?) {
+        if (!BuildConfig.DEBUG || intent?.getBooleanExtra("demoUpdate", false) != true) return
+        intent.removeExtra("demoUpdate")
+        val page = "https://github.com/${BuildConfig.GITHUB_REPO}/releases"
+        vm.setUpdate(AppUpdate("0.9.0-demo.${System.currentTimeMillis() / 1000 % 100000}", "This is a demo of the update prompt. It downloads the latest release APK.", "$page/latest/download/CamuPlus.apk", page))
     }
 
     override fun onStart() {

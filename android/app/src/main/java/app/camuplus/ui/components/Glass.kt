@@ -32,16 +32,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.camuplus.ui.Notice
 import app.camuplus.ui.theme.Camu
+import app.camuplus.ui.theme.LocalBatterySaver
 import app.camuplus.ui.theme.Palette
 import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
@@ -68,11 +72,18 @@ fun rimBrush(p: Palette) = Brush.linearGradient(
 @Composable
 fun Modifier.glass(shape: Shape = CardShape, fill: Color = Camu.colors.glassFill): Modifier {
     val p = Camu.colors
+    // Battery saver: nothing behind is blurred, so the fill goes opaque to keep overlays readable.
+    val fillBrush = if (LocalBatterySaver.current) SolidColor(fill.compositeOver(if (p.dark) p.sheet else p.canvas))
+    else Brush.verticalGradient(listOf(fill, fill.copy(alpha = fill.alpha * 0.72f)))
     return this
         .clip(shape)
-        .background(Brush.verticalGradient(listOf(fill, fill.copy(alpha = fill.alpha * 0.72f))))
+        .background(fillBrush)
         .border(1.dp, rimBrush(p), shape)
 }
+
+/** `blur` that switches off under battery saver. */
+@Composable
+fun Modifier.camuBlur(radius: Dp): Modifier = if (LocalBatterySaver.current) this else this.blur(radius)
 
 @Composable
 fun GlassCard(
@@ -86,6 +97,7 @@ fun GlassCard(
 @Composable
 fun Modifier.liquidGlass(state: HazeState, shape: Shape = Capsule): Modifier {
     val p = Camu.colors
+    if (LocalBatterySaver.current) return this.clip(shape).background(p.sheet).border(1.dp, rimBrush(p), shape)
     return this
         .clip(shape)
         .hazeEffect(
@@ -109,8 +121,10 @@ fun Modifier.liquidGlass(state: HazeState, shape: Shape = Capsule): Modifier {
 @Composable
 fun AmbientField(modifier: Modifier = Modifier) {
     val p = Camu.colors
-    val highlight = if (p.dark) Color.White.copy(alpha = 0.05f) else Color.White.copy(alpha = 0.55f)
-    val settle = if (p.dark) Color.Black.copy(alpha = 0.18f) else p.ink.copy(alpha = 0.035f)
+    // Dark is OLED black: no highlight, so pixels stay off.
+    if (p.dark) { Box(modifier.fillMaxSize().background(p.canvas)); return }
+    val highlight = Color.White.copy(alpha = 0.55f)
+    val settle = p.ink.copy(alpha = 0.035f)
     Canvas(modifier.fillMaxSize().background(p.canvas)) {
         val w = size.width; val h = size.height
         drawRect(
@@ -129,6 +143,10 @@ fun TopEdgeBlur(state: HazeState, modifier: Modifier = Modifier) {
     val p = Camu.colors
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     // Reaches under the persistent CAMU+ wordmark, then fades into the content below it.
+    if (LocalBatterySaver.current) {
+        Box(modifier.fillMaxWidth().height(top + 92.dp).background(Brush.verticalGradient(listOf(p.canvas, Color.Transparent))))
+        return
+    }
     Box(
         modifier.fillMaxWidth().height(top + 92.dp).hazeEffect(
             state = state,
@@ -146,6 +164,10 @@ fun TopEdgeBlur(state: HazeState, modifier: Modifier = Modifier) {
 fun BottomEdgeBlur(state: HazeState, modifier: Modifier = Modifier) {
     val p = Camu.colors
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    if (LocalBatterySaver.current) {
+        Box(modifier.fillMaxWidth().height(bottom + 118.dp).background(Brush.verticalGradient(listOf(Color.Transparent, p.canvas))))
+        return
+    }
     Box(
         modifier.fillMaxWidth().height(bottom + 118.dp).hazeEffect(
             state = state,

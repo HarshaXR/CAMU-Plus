@@ -1,13 +1,16 @@
 package app.camuplus.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -144,19 +147,55 @@ fun ToggleRow(title: String, explanation: String?, checked: Boolean, onChange: (
     }
 }
 
+/**
+ * Liquid-glass switch: a wide 62x28 track with a capsule thumb. While pressed the thumb swells
+ * into a translucent lozenge that spills past the track, then springs back on release.
+ */
 @Composable
 fun GlassSwitch(checked: Boolean, src: MutableInteractionSource) {
     val p = Camu.colors
+    val trackWidth = 62.dp
+    val trackHeight = 28.dp
+    val thumbWidth = 38.dp
+    val thumbHeight = 24.dp
+    val inset = 2.dp
+    val pressed by src.collectIsPressedAsState()
     val track by animateColorAsState(if (checked) p.good else p.inkFaint, calm(), label = "track")
-    val x by animateDpAsState(if (checked) 22.dp else 2.dp, calm(), label = "knob")
-    Box(Modifier.width(52.dp).height(32.dp).clip(Capsule).background(track).border(1.dp, rimBrush(p), Capsule)) {
+    val x by animateDpAsState(
+        if (checked) trackWidth - thumbWidth - inset else inset,
+        spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        label = "knob",
+    )
+    // Low damping so the release overshoots slightly, like the knob settling back into shape.
+    val swell by animateFloatAsState(
+        if (pressed) 1f else 0f,
+        spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
+        label = "knobSwell",
+    )
+    val glass = swell.coerceIn(0f, 1f)
+    // No clip on the track: the swollen thumb is meant to overshoot its edges.
+    Box(
+        Modifier
+            .width(trackWidth)
+            .height(trackHeight)
+            .background(track, Capsule)
+            .border(1.dp, rimBrush(p), Capsule),
+        contentAlignment = Alignment.CenterStart,
+    ) {
         Box(
             Modifier
-                .offset(x = x, y = 2.dp)
-                .size(28.dp)
-                .pressScale(src, 0.88f)
-                .clip(Capsule)
-                .background(Color.White)
+                .offset(x = x)
+                .width(thumbWidth)
+                .height(thumbHeight)
+                .graphicsLayer {
+                    scaleX = 1f + 0.25f * swell
+                    scaleY = 1f + 0.15f * swell
+                    shadowElevation = (3f - 1.5f * glass).dp.toPx()
+                    shape = Capsule
+                    clip = true
+                }
+                .background(Color.White.copy(alpha = 1f - 0.4f * glass))
+                .border(1.dp, Color.White.copy(alpha = 0.85f * glass), Capsule)
         )
     }
 }
