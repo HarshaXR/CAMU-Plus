@@ -119,8 +119,12 @@ fun HomeScreen(vm: AppViewModel, go: (Tab) -> Unit) {
                     Column {
                         Text("Camu+ ${u.version} is ready", style = Camu.type.heading, color = p.ink)
                         if (u.notes.isNotBlank()) Text(u.notes, style = Camu.type.caption, color = p.inkSoft, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-                        CamuButton("Download update", { uri.openUri(u.downloadUrl) }, Modifier.padding(top = 14.dp),
-                            explanation = "Opens the new APK on GitHub. Install it over this one; your sign-in stays.")
+                        CamuButton(
+                            if (u.downloadUrl == u.pageUrl) "View release" else "Download update",
+                            { uri.openUri(u.downloadUrl) },
+                            Modifier.padding(top = 14.dp),
+                            explanation = if (u.downloadUrl == u.pageUrl) "Opens the release page on GitHub." else "Opens the new APK on GitHub. Install it over this one; your sign-in stays.",
+                        )
                     }
                 }
             }

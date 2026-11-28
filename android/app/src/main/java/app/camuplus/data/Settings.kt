@@ -15,6 +15,7 @@ data class Prefs(
     val gatePassReason: String = GatePass.DEFAULT_REASON,
     val theme: ThemeChoice = ThemeChoice.System,
     val autoApply: Boolean = false,
+    val autoLeaveIntroSeen: Boolean = false,
 )
 
 class Settings(context: Context) {
@@ -30,6 +31,7 @@ class Settings(context: Context) {
         gatePassReason = sp.getString("gatePassReason", null) ?: GatePass.DEFAULT_REASON,
         theme = runCatching { ThemeChoice.valueOf(sp.getString("theme", null) ?: "System") }.getOrDefault(ThemeChoice.System),
         autoApply = sp.getBoolean("autoApply", false),
+        autoLeaveIntroSeen = sp.getBoolean("autoLeaveIntroSeen", false),
     )
 
     fun update(transform: (Prefs) -> Prefs) {
@@ -42,6 +44,7 @@ class Settings(context: Context) {
             .putString("gatePassReason", p.gatePassReason)
             .putString("theme", p.theme.name)
             .putBoolean("autoApply", p.autoApply)
+            .putBoolean("autoLeaveIntroSeen", p.autoLeaveIntroSeen)
             .apply()
         _prefs.value = p
     }

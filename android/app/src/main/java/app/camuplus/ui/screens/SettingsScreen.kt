@@ -151,8 +151,12 @@ fun SettingsScreen(vm: AppViewModel) {
                         !UpdateChecker.enabled -> Text("Update checks switch on once Camu+ has a GitHub home.", style = Camu.type.body, color = p.inkSoft)
                         u != null -> {
                             Text("Version ${u.version} is available", style = Camu.type.bodyStrong, color = p.ink)
-                            CamuButton("Download update", { uri.openUri(u.downloadUrl) }, Modifier.padding(top = 12.dp),
-                                explanation = "Opens the APK on GitHub. Installing it keeps your sign-in and settings.")
+                            CamuButton(
+                                if (u.downloadUrl == u.pageUrl) "View release" else "Download update",
+                                { uri.openUri(u.downloadUrl) },
+                                Modifier.padding(top = 12.dp),
+                                explanation = if (u.downloadUrl == u.pageUrl) "Opens the release page on GitHub." else "Opens the APK on GitHub. Installing it keeps your sign-in and settings.",
+                            )
                         }
                         else -> {
                             Text(checkResult ?: "You're on the latest version we know of.", style = Camu.type.body, color = p.inkSoft)

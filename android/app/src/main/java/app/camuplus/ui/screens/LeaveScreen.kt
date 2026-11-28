@@ -65,13 +65,14 @@ private val Done = setOf("Cancelled", "Rejected", "Expired", "Completed")
 fun LeaveScreen(vm: AppViewModel) {
     val snap by vm.snapshot.collectAsStateWithLifecycle()
     val parentEmail by vm.parentEmail.collectAsStateWithLifecycle()
+    val prefs by vm.prefs.collectAsStateWithLifecycle()
     val p = Camu.colors
     val today = LocalDate.now()
     val upcoming = snap.leaves.filter { it.status !in Done && (date(it.to) ?: today.minusDays(1)) >= today }
         .sortedWith(compareBy({ it.from }, { it.fromTime }))
     val past = snap.leaves.filter { it !in upcoming }
     var showAll by rememberSaveable { mutableStateOf(false) }
-    var onboardingPage by rememberSaveable { mutableStateOf("intro") }
+    var onboardingPage by rememberSaveable { mutableStateOf(if (prefs.autoLeaveIntroSeen) "controls" else "intro") }
     val openAutoApprove = LocalOpenAutoApprove.current
 
     TabScreen(vm) {
@@ -87,7 +88,10 @@ fun LeaveScreen(vm: AppViewModel) {
                 item("continue") {
                     CamuButton(
                         "Continue",
-                        { onboardingPage = if (parentEmail != null) "controls" else "approval" },
+                        {
+                            vm.updatePrefs { it.copy(autoLeaveIntroSeen = true) }
+                            onboardingPage = if (parentEmail != null) "controls" else "approval"
+                        },
                         Modifier.fillMaxWidth().enter(1),
                     )
                 }

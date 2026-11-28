@@ -15,7 +15,7 @@ android {
         targetSdk = 36
         versionCode = 4
         versionName = "0.4.0"
-        buildConfigField("String", "GITHUB_REPO", "\"\"") // e.g. "harsha/camu-plus" — enables update checks
+        buildConfigField("String", "GITHUB_REPO", "\"HarshaXR/CAMU-Plus\"")
     }
 
     buildTypes {

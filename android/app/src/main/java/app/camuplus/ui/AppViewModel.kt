@@ -39,6 +39,7 @@ class AppViewModel(val repo: Repository) : ViewModel() {
 
     private var refreshJob: Job? = null
     private var lastUpdateCheck = 0L
+    private val updateDismissals = repo.context.getSharedPreferences("app_updates", 0)
 
     fun onAppOpened() {
         if (profile.value != null) refresh()
@@ -156,4 +157,11 @@ class AppViewModel(val repo: Repository) : ViewModel() {
     fun consumeNotice() { _notice.value = null }
 
     fun setUpdate(u: AppUpdate) { _update.value = u }
+
+    fun isUpdateDismissed(version: String): Boolean =
+        updateDismissals.getString("dismissed_version", null) == version
+
+    fun dismissUpdate(version: String) {
+        updateDismissals.edit().putString("dismissed_version", version).apply()
+    }
 }

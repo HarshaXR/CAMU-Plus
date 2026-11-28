@@ -41,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.camuplus.ui.components.AmbientField
@@ -56,6 +57,7 @@ import app.camuplus.ui.components.PullHolder
 import app.camuplus.ui.components.SplashOverlay
 import app.camuplus.ui.components.StaggerHost
 import app.camuplus.ui.components.TopEdgeBlur
+import app.camuplus.ui.components.UpdateAvailableDialog
 import app.camuplus.ui.screens.AttendanceScreen
 import app.camuplus.ui.screens.AutoApprovePage
 import app.camuplus.ui.screens.HomeScreen
@@ -86,6 +88,7 @@ fun CamuRoot(vm: AppViewModel) {
     val prefs by vm.prefs.collectAsStateWithLifecycle()
     val notice by vm.notice.collectAsStateWithLifecycle()
     val sync by vm.sync.collectAsStateWithLifecycle()
+    val update by vm.update.collectAsStateWithLifecycle()
 
     val dark = when (prefs.theme) {
         app.camuplus.data.ThemeChoice.Light -> false
@@ -105,6 +108,11 @@ fun CamuRoot(vm: AppViewModel) {
     CamuTheme(dark = dark) {
         val pull = remember { PullHolder() }
         var showAutoApprove by rememberSaveable { mutableStateOf(false) }
+        var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
+        val uri = LocalUriHandler.current
+        LaunchedEffect(update?.version) {
+            showUpdateDialog = update?.let { !vm.isUpdateDismissed(it.version) } == true
+        }
         CompositionLocalProvider(
             LocalHapticsOn provides prefs.haptics,
             LocalPull provides pull,
@@ -173,6 +181,21 @@ fun CamuRoot(vm: AppViewModel) {
                     )
                 }
                 NoticeToast(notice, haze) { vm.consumeNotice() }
+                if (showUpdateDialog && update != null) {
+                    val available = update!!
+                    UpdateAvailableDialog(
+                        update = available,
+                        onDownload = {
+                            vm.dismissUpdate(available.version)
+                            showUpdateDialog = false
+                            uri.openUri(available.downloadUrl)
+                        },
+                        onDismiss = {
+                            vm.dismissUpdate(available.version)
+                            showUpdateDialog = false
+                        },
+                    )
+                }
                 if (splash < 2) SplashOverlay(onExitStart = { splash = 1 }, onDone = { splash = 2 })
             }
         }
