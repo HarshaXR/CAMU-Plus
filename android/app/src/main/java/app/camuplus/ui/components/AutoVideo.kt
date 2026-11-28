@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -77,7 +76,9 @@ private class VideoHolder : TextureView.SurfaceTextureListener {
             surface = videoSurface
             val mp = MediaPlayer()
             player = mp
-            mp.setDataSource(ctx, Uri.parse("android.resource://${ctx.packageName}/${R.raw.auto_leave}"))
+            ctx.resources.openRawResourceFd(R.raw.auto_leave).use { source ->
+                mp.setDataSource(source.fileDescriptor, source.startOffset, source.length)
+            }
             mp.setSurface(videoSurface)
             mp.setVolume(0f, 0f)
             mp.setOnVideoSizeChangedListener { _, w, h -> videoW = w; videoH = h; applyTransform() }
