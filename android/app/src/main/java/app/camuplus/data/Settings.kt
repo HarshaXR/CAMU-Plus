@@ -18,7 +18,19 @@ data class Prefs(
     val batterySaver: Boolean = false,
     val autoApprove: Boolean = true,
     val schedule: List<DaySchedule> = AutoSchedule.DEFAULT,
+    val homeOrder: List<String> = HOME_SECTIONS,
+    val reviewSettingsVisits: Int = 0,
+    val reviewPromptDismissed: Boolean = false,
+    val reviewPromptLastShownAt: Long = 0L,
 )
+
+val HOME_SECTIONS = listOf("update", "attendance", "next", "leave", "tips")
+
+/** Drops unknown or repeated ids and appends any missing ones in default order. */
+fun normalizeHomeOrder(ids: List<String>): List<String> {
+    val known = ids.map { it.trim() }.filter { it in HOME_SECTIONS }.distinct()
+    return known + HOME_SECTIONS.filterNot { it in known }
+}
 
 class Settings(context: Context) {
     private val sp = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -40,6 +52,10 @@ class Settings(context: Context) {
         batterySaver = sp.getBoolean("batterySaver", false),
         autoApprove = sp.getBoolean("autoApprove", true),
         schedule = AutoSchedule.decode(sp.getString("autoSchedule", null)),
+        homeOrder = normalizeHomeOrder(sp.getString("homeOrder", null)?.split(",").orEmpty()),
+        reviewSettingsVisits = sp.getInt("reviewSettingsVisits", 0),
+        reviewPromptDismissed = sp.getBoolean("reviewPromptDismissed", false),
+        reviewPromptLastShownAt = sp.getLong("reviewPromptLastShownAt", 0L),
     )
 
     fun update(transform: (Prefs) -> Prefs) {
@@ -55,6 +71,10 @@ class Settings(context: Context) {
             .putBoolean("batterySaver", p.batterySaver)
             .putBoolean("autoApprove", p.autoApprove)
             .putString("autoSchedule", AutoSchedule.encode(p.schedule))
+            .putString("homeOrder", p.homeOrder.joinToString(","))
+            .putInt("reviewSettingsVisits", p.reviewSettingsVisits)
+            .putBoolean("reviewPromptDismissed", p.reviewPromptDismissed)
+            .putLong("reviewPromptLastShownAt", p.reviewPromptLastShownAt)
             .apply()
         _prefs.value = p
     }

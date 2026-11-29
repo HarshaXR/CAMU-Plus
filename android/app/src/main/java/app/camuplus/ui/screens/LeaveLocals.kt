@@ -10,3 +10,6 @@ val LocalOpenLeaveHistory = staticCompositionLocalOf<() -> Unit> { {} }
 
 /** Opens the "Buy me a coffee" sheet, hosted in CamuRoot. */
 val LocalOpenCoffee = staticCompositionLocalOf<() -> Unit> { {} }
+
+/** Opens the "Why 75%?" attendance explainer sheet, hosted in CamuRoot. */
+val LocalOpenAttendanceHelp = staticCompositionLocalOf<() -> Unit> { {} }

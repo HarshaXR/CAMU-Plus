@@ -37,6 +37,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +55,9 @@ import app.camuplus.ui.components.BottomEdgeBlur
 import app.camuplus.ui.components.CamuHeader
 import app.camuplus.ui.components.GlassNavBar
 import app.camuplus.ui.components.HeaderHeight
+import app.camuplus.ui.components.LocalSheetHost
+import app.camuplus.ui.components.SheetHost
+import app.camuplus.ui.components.SheetHostOutlet
 import app.camuplus.ui.components.LocalHapticsOn
 import app.camuplus.ui.components.LocalPull
 import app.camuplus.ui.components.NavItem
@@ -64,16 +68,16 @@ import app.camuplus.ui.components.StaggerHost
 import app.camuplus.ui.components.TopEdgeBlur
 import app.camuplus.ui.components.UpdateAvailableDialog
 import app.camuplus.ui.components.calm
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
-import app.camuplus.ui.components.camuBlur
 import app.camuplus.ui.screens.CoffeeSheet
 import app.camuplus.ui.screens.LocalOpenCoffee
 import app.camuplus.ui.theme.LocalBatterySaver
+import app.camuplus.ui.screens.AttendanceHelpSheet
 import app.camuplus.ui.screens.AttendanceScreen
+import app.camuplus.ui.screens.LocalOpenAttendanceHelp
 import app.camuplus.ui.screens.AutoApprovePage
 import app.camuplus.ui.screens.AutoLeaveHelpSheet
 import app.camuplus.ui.screens.LeaveHistoryPage
@@ -133,6 +137,8 @@ fun CamuRoot(vm: AppViewModel) {
         var showLeaveHelp by rememberSaveable { mutableStateOf(false) }
         var showHistory by rememberSaveable { mutableStateOf(false) }
         var showCoffee by rememberSaveable { mutableStateOf(false) }
+        var showAttendanceHelp by rememberSaveable { mutableStateOf(false) }
+        val sheetHost = remember { SheetHost() }
         val uri = LocalUriHandler.current
         LaunchedEffect(update?.version) {
             showUpdateDialog = update?.let { !vm.isUpdateDismissed(it.version) } == true
@@ -145,6 +151,8 @@ fun CamuRoot(vm: AppViewModel) {
             LocalOpenAutoLeaveHelp provides { showLeaveHelp = true },
             LocalOpenLeaveHistory provides { showHistory = true },
             LocalOpenCoffee provides { showCoffee = true },
+            LocalOpenAttendanceHelp provides { showAttendanceHelp = true },
+            LocalSheetHost provides sheetHost,
         ) {
             val haze = rememberHazeState()
             var tab by rememberSaveable { mutableStateOf(Tab.Home) }
@@ -157,7 +165,7 @@ fun CamuRoot(vm: AppViewModel) {
             val inApp = profile != null && !firstSync
 
             LaunchedEffect(tab) { if (tab != Tab.Leave) showHistory = false }
-            val sheetOpen = showLeaveHelp || showCoffee
+            val sheetOpen = showLeaveHelp || showCoffee || showAttendanceHelp || sheetHost.anyOpen
             val navShift by animateFloatAsState(if (sheetOpen) 1f else 0f, calm(), label = "navShift")
             // iOS-style depth: the app recedes behind an open sheet. At 0 the layer is untouched.
             val depth by animateFloatAsState(
@@ -181,13 +189,13 @@ fun CamuRoot(vm: AppViewModel) {
             // Registered last so it wins over the history page while the sheet is open.
             BackHandler(enabled = showLeaveHelp) { showLeaveHelp = false }
             BackHandler(enabled = showCoffee) { showCoffee = false }
+            BackHandler(enabled = showAttendanceHelp) { showAttendanceHelp = false }
             // Black shows around the receding app layer while a sheet is open.
             Box(Modifier.fillMaxSize().background(if (depth > 0f) Color.Black else Color.Transparent)) {
               Box(Modifier.fillMaxSize().then(depthLayer)) {
                 // Everything inside this box is what the glass chrome blurs.
                 // Dialogs open in their own window, so the app behind them is blurred here.
-                val dialogBlur by animateDpAsState(if (showUpdateDialog && update != null) 14.dp else 0.dp, calm(), label = "dialogBlur")
-                Box(Modifier.fillMaxSize().hazeSource(haze).camuBlur(dialogBlur)) {
+                Box(Modifier.fillMaxSize().hazeSource(haze)) {
                     AmbientField()
                     if (splash == 0) {
                         // Nothing yet: the app composes as the wordmark dissolves, so its entrance is seen.
@@ -251,6 +259,13 @@ fun CamuRoot(vm: AppViewModel) {
                 NoticeToast(notice, haze) { vm.consumeNotice() }
                 AutoLeaveHelpSheet(visible = showLeaveHelp, onClose = { showLeaveHelp = false })
                 CoffeeSheet(showCoffee) { showCoffee = false }
+                AttendanceHelpSheet(showAttendanceHelp) { showAttendanceHelp = false }
+                SheetHostOutlet(sheetHost)
+                // Last in composition, and re-registered on each open, so it outranks every
+                // screen's BackHandler while a hosted sheet is showing.
+                key(sheetHost.anyOpen) {
+                    BackHandler(enabled = sheetHost.anyOpen) { sheetHost.closeTop() }
+                }
                 if (showUpdateDialog && update != null) {
                     val available = update!!
                     UpdateAvailableDialog(

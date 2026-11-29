@@ -1,5 +1,11 @@
 package app.camuplus.ui.theme
 
+import android.provider.Settings
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -7,8 +13,11 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -36,6 +45,8 @@ data class Palette(
     val good: Color,
     val warn: Color,
     val bad: Color,
+    /** Solid destructive fill (iOS system red). */
+    val danger: Color,
     val sky: Color,
     val sand: Color,
     val sage: Color,
@@ -56,6 +67,7 @@ val LightPalette = Palette(
     good = Color(0xFF17876E),
     warn = Color(0xFFB0721A),
     bad = Color(0xFFC2412D),
+    danger = Color(0xFFFF3B30),
     sky = Color(0xFFA9CBEA),
     sand = Color(0xFFEBD3AE),
     sage = Color(0xFFB5DCC9),
@@ -76,6 +88,7 @@ val DarkPalette = Palette(
     good = Color(0xFF4CC9A6),
     warn = Color(0xFFE3A948),
     bad = Color(0xFFF06A52),
+    danger = Color(0xFFFF453A),
     sky = Color(0xFF111111),
     sand = Color(0xFF141414),
     sage = Color(0xFF101010),
@@ -107,6 +120,8 @@ private fun allo(weight: Int, opsz: Float, rond: Float = 24f) = Font(
 val DisplayLarge = FontFamily(allo(760, 32f, 16f))
 val DisplayMid = FontFamily(allo(660, 28f, 18f))
 val DisplaySmall = FontFamily(allo(600, 14f, 22f))
+/** Heaviest cut, for the CAMU+ wordmark. */
+val DisplayHeavy = FontFamily(allo(900, 28f, 18f))
 /** Text sizes: each weight the UI uses, at text optical size. */
 val Body = FontFamily(
     allo(400, 14f), allo(500, 14f), allo(600, 14f), allo(700, 14f),
@@ -133,10 +148,48 @@ object Camu {
 
 @Composable
 fun CamuTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    val p = if (dark) DarkPalette else LightPalette
+    val p = animatedPalette(if (dark) DarkPalette else LightPalette)
     val scheme = if (p.dark) darkColorScheme(primary = p.ink, onPrimary = p.canvas, surface = p.canvas, background = p.canvas, onSurface = p.ink)
     else lightColorScheme(primary = p.ink, onPrimary = p.canvas, surface = p.canvas, background = p.canvas, onSurface = p.ink)
     MaterialTheme(colorScheme = scheme) {
         CompositionLocalProvider(LocalPalette provides p, LocalType provides Type(), content = content)
     }
+}
+
+/**
+ * Light/dark switch: every colour eases to the new palette, staggered by role so the canvas
+ * turns first and text last. First composition starts at the target, so nothing animates on launch.
+ */
+@Composable
+private fun animatedPalette(target: Palette): Palette {
+    val context = LocalContext.current
+    val reduceMotion = remember {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }
+
+    @Composable
+    fun anim(color: Color, delay: Int, label: String): Color {
+        val spec: AnimationSpec<Color> = if (reduceMotion) snap() else tween(durationMillis = 450, delayMillis = delay, easing = FastOutSlowInEasing)
+        val c by animateColorAsState(color, spec, label = label)
+        return c
+    }
+
+    return target.copy(
+        canvas = anim(target.canvas, 0, "canvas"),
+        sky = anim(target.sky, 0, "sky"),
+        sand = anim(target.sand, 0, "sand"),
+        sage = anim(target.sage, 0, "sage"),
+        sheet = anim(target.sheet, 70, "sheet"),
+        glassFill = anim(target.glassFill, 70, "glassFill"),
+        chromeTint = anim(target.chromeTint, 70, "chromeTint"),
+        inkFaint = anim(target.inkFaint, 140, "inkFaint"),
+        glassEdgeHi = anim(target.glassEdgeHi, 140, "glassEdgeHi"),
+        glassEdgeLo = anim(target.glassEdgeLo, 140, "glassEdgeLo"),
+        good = anim(target.good, 210, "good"),
+        warn = anim(target.warn, 210, "warn"),
+        bad = anim(target.bad, 210, "bad"),
+        danger = anim(target.danger, 210, "danger"),
+        ink = anim(target.ink, 280, "ink"),
+        inkSoft = anim(target.inkSoft, 280, "inkSoft"),
+    )
 }

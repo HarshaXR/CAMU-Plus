@@ -41,10 +41,51 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
+import app.camuplus.ui.components.CardShape
+import app.camuplus.ui.components.rememberHaptics
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.random.Random
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.camuplus.data.Attendance
 import app.camuplus.data.ClassPeriod
@@ -55,6 +96,7 @@ import app.camuplus.ui.AppViewModel
 import app.camuplus.ui.SyncState
 import app.camuplus.ui.Tab
 import app.camuplus.ui.TabScreen
+import app.camuplus.ui.components.BlurCounter
 import app.camuplus.ui.components.ButtonKind
 import app.camuplus.ui.components.CamuButton
 import app.camuplus.ui.components.Capsule
@@ -62,7 +104,6 @@ import app.camuplus.ui.components.GlassCard
 import app.camuplus.ui.components.Meter
 import app.camuplus.ui.components.SectionTitle
 import app.camuplus.ui.components.StatusChip
-import app.camuplus.ui.components.countUp
 import app.camuplus.ui.components.enter
 import app.camuplus.ui.components.pressScale
 import app.camuplus.ui.components.sentence
@@ -93,6 +134,21 @@ fun HomeScreen(vm: AppViewModel, go: (Tab) -> Unit) {
     val now = rememberNow()
     val p = Camu.colors
     val uri = LocalUriHandler.current
+    val haptics = rememberHaptics()
+    // Plain remember: leaving the tab drops edit mode.
+    var editing by remember { mutableStateOf(false) }
+    val drag = remember { SectionDrag() }
+    val order = remember {
+        mutableStateListOf(*(prefs.homeOrder.filter { it != "update" || update != null }.toTypedArray()))
+    }
+    var editStartOrder by remember { mutableStateOf(prefs.homeOrder) }
+    LaunchedEffect(prefs.homeOrder, update != null) {
+        val visibleOrder = prefs.homeOrder.filter { it != "update" || update != null }
+        if (!editing && drag.key == null && order.toList() != visibleOrder) {
+            order.clear()
+            order.addAll(visibleOrder)
+        }
+    }
 
     TabScreen(vm) {
         item("head") {
@@ -115,45 +171,261 @@ fun HomeScreen(vm: AppViewModel, go: (Tab) -> Unit) {
             }
         }
 
-        update?.let { u ->
-            item("update") {
-                GlassCard(Modifier.fillMaxWidth().enter(1)) {
-                    Column {
-                        Text("Camu+ ${u.version} is ready", style = Camu.type.heading, color = p.ink)
-                        if (u.notes.isNotBlank()) Text(u.notes, style = Camu.type.caption, color = p.inkSoft, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-                        CamuButton(
-                            if (u.downloadUrl == u.pageUrl) "View release" else "Download update",
-                            { uri.openUri(u.downloadUrl) },
-                            Modifier.padding(top = 14.dp),
-                            explanation = if (u.downloadUrl == u.pageUrl) "Opens the release page on GitHub." else "Opens the new APK on GitHub. Install it over this one; your sign-in stays.",
-                        )
+        items(order, key = { it }) { id ->
+            val lifted = drag.key == id
+            ReorderableSection(
+                id = id,
+                editing = editing,
+                drag = drag,
+                order = order,
+                onSwap = { haptics.tick() },
+                onDragStart = { haptics.tick() },
+                onDrop = {},
+                modifier = Modifier
+                    .animateItem(placementSpec = if (lifted) null else spring(stiffness = Spring.StiffnessMediumLow, visibilityThreshold = IntOffset.VisibilityThreshold))
+                    .zIndex(if (lifted) 1f else 0f),
+            ) {
+                when (id) {
+                    "update" -> update?.let { u ->
+                        GlassCard(Modifier.fillMaxWidth().enter(1)) {
+                            Column {
+                                Text("Camu+ ${u.version} is ready", style = Camu.type.heading, color = p.ink)
+                                if (u.notes.isNotBlank()) Text(u.notes, style = Camu.type.caption, color = p.inkSoft, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                                CamuButton(
+                                    if (u.downloadUrl == u.pageUrl) "View release" else "Download update",
+                                    { uri.openUri(u.downloadUrl) },
+                                    Modifier.padding(top = 14.dp),
+                                    explanation = if (u.downloadUrl == u.pageUrl) "Opens the release page on GitHub." else "Opens the new APK on GitHub. Install it over this one; your sign-in stays.",
+                                )
+                            }
+                        }
                     }
+                    "attendance" -> AttendanceHero(snap.attendance, Modifier.enter(2)) { go(Tab.Attendance) }
+                    "next" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SectionTitle("Up next", Modifier.enter(3))
+                        val next = nextClasses(snap.classes, now)
+                        if (next.isEmpty()) {
+                            GlassCard(Modifier.fillMaxWidth().enter(4)) {
+                                Text(
+                                    if (snap.syncedAt == 0L) "Your timetable shows up after the first sync."
+                                    else "You're all caught up.",
+                                    style = Camu.type.body, color = p.inkSoft,
+                                )
+                            }
+                        } else next.forEachIndexed { i, c -> ClassCard(c, now, Modifier.enter(4 + i)) }
+                    }
+                    "leave" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SectionTitle("Leave", Modifier.enter(6))
+                        LeaveSummary(snap.leaves, prefs.schedule, Modifier.enter(7)) { go(Tab.Leave) }
+                    }
+                    "tips" -> TipsCard()
                 }
             }
         }
 
-        item("attendance") { AttendanceHero(snap.attendance, Modifier.enter(2)) { go(Tab.Attendance) } }
-
-        item("next-title") { SectionTitle("Up next", Modifier.enter(3)) }
-        val next = nextClasses(snap.classes, now)
-        if (next.isEmpty()) {
-            item("next-empty") {
-                GlassCard(Modifier.fillMaxWidth().enter(4)) {
-                    Text(
-                        if (snap.syncedAt == 0L) "Your timetable shows up after the first sync."
-                        else "You're all caught up.",
-                        style = Camu.type.body, color = p.inkSoft,
-                    )
-                }
+        item("edit-layout") {
+            Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
+                EditLayoutButton(
+                    editing = editing,
+                    onEdit = { haptics.tick(); editStartOrder = order.toList(); editing = true },
+                    onDone = {
+                        haptics.tick()
+                        val visibleOrder = order.toList()
+                        vm.updatePrefs { current ->
+                            current.copy(homeOrder = visibleOrder + current.homeOrder.filterNot { it in visibleOrder })
+                        }
+                        editing = false
+                    },
+                    onCancel = {
+                        haptics.tick()
+                        order.clear()
+                        order.addAll(editStartOrder)
+                        editing = false
+                    },
+                )
             }
-        } else next.forEachIndexed { i, c ->
-            item("next-$i") { ClassCard(c, now, Modifier.enter(4 + i)) }
         }
-
-        item("leave-title") { SectionTitle("Leave", Modifier.enter(6)) }
-        item("leave") { LeaveSummary(snap.leaves, prefs.schedule, Modifier.enter(7)) { go(Tab.Leave) } }
-        item("tips") { TipsCard() }
     }
+}
+
+/** Drag state shared by the Home sections while reordering. */
+private class SectionDrag {
+    var key by mutableStateOf<String?>(null)
+    var active by mutableStateOf(false)
+    var offset by mutableFloatStateOf(0f)
+    var settle: Job? = null
+    /** Layout top (in root) and height of each composed section, before the drag translation. */
+    val bounds = mutableMapOf<String, Pair<Float, Int>>()
+}
+
+@Composable
+private fun ReorderableSection(
+    id: String,
+    editing: Boolean,
+    drag: SectionDrag,
+    order: SnapshotStateList<String>,
+    onSwap: () -> Unit,
+    onDragStart: () -> Unit,
+    onDrop: () -> Unit,
+    modifier: Modifier,
+    content: @Composable () -> Unit,
+) {
+    val p = Camu.colors
+    val scope = rememberCoroutineScope()
+    val lifted = drag.key == id
+    val scale by animateFloatAsState(if (lifted && drag.active) 1.03f else 1f, spring(stiffness = Spring.StiffnessMedium), label = "lift")
+    val wobble = if (editing && !(lifted && drag.active)) rememberJiggle() else null
+    val shadow = with(LocalDensity.current) { 14.dp.toPx() }
+    val title = sectionTitle(id)
+
+    DisposableEffect(id) { onDispose { drag.bounds.remove(id) } }
+
+    Box(
+        modifier
+            .fillMaxWidth()
+            // Measured outside the graphicsLayer so the drag translation is not included.
+            .onGloballyPositioned { c ->
+                val top = c.positionInRoot().y
+                val before = drag.bounds[id]?.first
+                // The dragged section jumps in layout after a swap; cancel that jump so it stays under the finger.
+                if (drag.key == id && before != null && before != top) drag.offset -= top - before
+                drag.bounds[id] = top to c.size.height
+            }
+            .graphicsLayer {
+                translationY = if (drag.key == id) drag.offset else 0f
+                rotationZ = wobble?.value ?: 0f
+                scaleX = scale; scaleY = scale
+                shadowElevation = if (lifted) shadow * ((scale - 1f) / 0.03f).coerceIn(0f, 1f) else 0f
+                shape = CardShape
+                clip = false
+            },
+    ) {
+        content()
+        if (editing) {
+            // Covers the section so taps, swipes and buttons inside it don't fire while editing.
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .clearAndSetSemantics {
+                        contentDescription = "$title. Reorder home card."
+                        role = Role.Button
+                        customActions = buildList {
+                            val index = order.indexOf(id)
+                            if (index > 0) add(CustomAccessibilityAction("Move $title earlier") {
+                                order.add(index - 1, order.removeAt(index))
+                                onSwap()
+                                true
+                            })
+                            if (index in 0 until order.lastIndex) add(CustomAccessibilityAction("Move $title later") {
+                                order.add(index + 1, order.removeAt(index))
+                                onSwap()
+                                true
+                            })
+                        }
+                    }
+                    .pointerInput(id) {
+                        detectDragGestures(
+                            onDragStart = {
+                                drag.settle?.cancel()
+                                drag.key = id; drag.active = true; drag.offset = 0f
+                                onDragStart()
+                            },
+                            onDrag = move@{ change, amount ->
+                                change.consume()
+                                drag.offset += amount.y
+                                val b = drag.bounds[id] ?: return@move
+                                val centre = b.first + drag.offset + b.second / 2f
+                                val i = order.indexOf(id)
+                                val next = order.getOrNull(i + 1)?.let { drag.bounds[it] }
+                                val prev = order.getOrNull(i - 1)?.let { drag.bounds[it] }
+                                when {
+                                    next != null && centre > next.first + next.second / 2f -> { order.add(i + 1, order.removeAt(i)); onSwap() }
+                                    prev != null && centre < prev.first + prev.second / 2f -> { order.add(i - 1, order.removeAt(i)); onSwap() }
+                                }
+                            },
+                            onDragEnd = { drop(drag, scope, onDrop) },
+                            onDragCancel = { drop(drag, scope, onDrop) },
+                        )
+                    },
+            )
+            Icon(
+                Icons.Rounded.DragHandle, contentDescription = "Drag to reorder",
+                tint = p.inkSoft,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 10.dp).size(18.dp),
+            )
+        }
+    }
+}
+
+private fun drop(drag: SectionDrag, scope: CoroutineScope, onDrop: () -> Unit) {
+    drag.active = false
+    onDrop()
+    drag.settle = scope.launch {
+        animate(drag.offset, 0f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) { v, _ -> drag.offset = v }
+        drag.key = null
+    }
+}
+
+/** iOS-style edit wobble: ±1.2° roughly every 160 ms, starting at a random phase. */
+@Composable
+private fun rememberJiggle(): State<Float> {
+    val phase = remember { Random.nextInt(0, 130) }
+    return rememberInfiniteTransition(label = "jiggle").animateFloat(
+        initialValue = -1.2f, targetValue = 1.2f,
+        animationSpec = infiniteRepeatable(tween(80, easing = LinearEasing), RepeatMode.Reverse, StartOffset(phase)),
+        label = "jiggle-angle",
+    )
+}
+
+@Composable
+private fun EditLayoutButton(
+    editing: Boolean,
+    onEdit: () -> Unit,
+    onDone: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val p = Camu.colors
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (!editing) {
+            LayoutAction("Edit home layout", Icons.Rounded.Tune, p.inkFaint, p.inkSoft, onEdit)
+        } else {
+            LayoutAction("Cancel", null, p.inkFaint, p.inkSoft, onCancel)
+            LayoutAction("Done", Icons.Rounded.Check, p.ink, p.canvas, onDone)
+        }
+    }
+}
+
+@Composable
+private fun LayoutAction(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    background: Color,
+    foreground: Color,
+    onClick: () -> Unit,
+) {
+    val src = remember { MutableInteractionSource() }
+    Row(
+        Modifier
+            .height(32.dp)
+            .pressScale(src, 0.96f)
+            .clip(Capsule)
+            .background(background)
+            .clickable(src, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) Icon(icon, contentDescription = null, tint = foreground, modifier = Modifier.size(15.dp))
+        Text(label, style = Camu.type.caption, color = foreground, modifier = Modifier.padding(start = if (icon == null) 0.dp else 6.dp))
+    }
+}
+
+private fun sectionTitle(id: String): String = when (id) {
+    "update" -> "Update available"
+    "attendance" -> "Attendance"
+    "next" -> "Up next"
+    "leave" -> "Leave"
+    "tips" -> "Tips"
+    else -> id
 }
 
 @Composable
@@ -260,8 +532,7 @@ private fun AttendanceHero(a: Attendance?, modifier: Modifier, open: () -> Unit)
         }
         Column {
             Row(verticalAlignment = Alignment.Bottom) {
-                val shown = countUp(a.percent.toFloat())
-                Text("${shown.roundToInt()}", style = Camu.type.hero, color = p.ink)
+                BlurCounter(a.percent.roundToInt(), style = Camu.type.hero, color = p.ink)
                 Text("%", style = Camu.type.number, color = p.inkSoft, modifier = Modifier.padding(bottom = 12.dp, start = 2.dp))
                 Column(Modifier.weight(1f).padding(bottom = 10.dp), horizontalAlignment = Alignment.End) {
                     StatusChip(if (a.percent >= 75) "Above 75%" else "Below 75%", statusColor(a.percent))

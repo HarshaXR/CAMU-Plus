@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -33,20 +33,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.camuplus.data.AutoSchedule
 import app.camuplus.data.DaySchedule
 import app.camuplus.ui.AppViewModel
 import app.camuplus.ui.components.GlassCard
-import app.camuplus.ui.components.InnerShape
+import app.camuplus.ui.components.Gap
+import app.camuplus.ui.components.RootSheet
+import app.camuplus.ui.components.SheetScope
 import app.camuplus.ui.components.ToggleRow
 import app.camuplus.ui.components.WheelTimePicker
 import app.camuplus.ui.components.calm
@@ -68,7 +68,7 @@ private fun DayOfWeek.fullName() = getDisplayName(java.time.format.TextStyle.FUL
 
 private val SummaryTime = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
 
-/** One line for the collapsed header: the days and shared times, or just a day count. */
+/** One line for the Leave page row: the days and shared times, or just a day count. */
 private fun scheduleSummary(schedule: List<DaySchedule>): String {
     val on = schedule.filter { it.enabled }.sortedBy { it.day }
     if (on.isEmpty()) return "Off for every day"
@@ -80,122 +80,120 @@ private fun scheduleSummary(schedule: List<DaySchedule>): String {
     return if (on.size == 1) "1 day" else "${on.size} days"
 }
 
-/** Per-weekday Auto Leave: which days send a gate pass, and each day's out/back times. */
+/** Per-weekday Auto Leave: a row on the Leave page that opens the day and time settings in a sheet. */
 @Composable
 fun AdvancedAutoLeaveSection(vm: AppViewModel, modifier: Modifier = Modifier) {
+    val prefs by vm.prefs.collectAsState()
+    val p = Camu.colors
+    val haptics = rememberHaptics()
+    var open by rememberSaveable { mutableStateOf(false) }
+    val src = remember { MutableInteractionSource() }
+
+    GlassCard(
+        modifier
+            .fillMaxWidth()
+            .pressScale(src)
+            .clickable(src, indication = null, role = Role.Button) { haptics.tick(); open = true },
+        padding = 18.dp,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Advanced auto leave options", style = Camu.type.heading, color = p.ink)
+                Text(
+                    scheduleSummary(prefs.schedule), style = Camu.type.caption, color = p.inkSoft,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = p.inkSoft)
+        }
+    }
+
+    // Rendered at the app root: read state from vm here, not from LeaveScreen's locals.
+    RootSheet(visible = open, onClose = { open = false }, heightFraction = null) {
+        AdvancedAutoLeaveSheet(vm)
+    }
+}
+
+@Composable
+private fun SheetScope.AdvancedAutoLeaveSheet(vm: AppViewModel) {
     val prefs by vm.prefs.collectAsState()
     val schedule = prefs.schedule
     val p = Camu.colors
     val haptics = rememberHaptics()
     var selected by remember { mutableStateOf(LocalDate.now().dayOfWeek) }
-    var open by rememberSaveable { mutableStateOf(false) }
-    val chevron by animateFloatAsState(if (open) 180f else 0f, calm(), label = "advanced-chevron")
-    val headerSrc = remember { MutableInteractionSource() }
     val entry = schedule.firstOrNull { it.day == selected } ?: AutoSchedule.DEFAULT.first { it.day == selected }
 
     fun save(d: DaySchedule) = vm.updatePrefs { pr ->
         pr.copy(schedule = pr.schedule.map { if (it.day == d.day) d else it })
     }
 
-    Column(modifier) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .pressScale(headerSrc, 0.99f)
-                .clip(InnerShape)
-                .clickable(headerSrc, indication = null, role = Role.Button) { haptics.toggle(!open); open = !open }
-                .semantics { stateDescription = if (open) "Expanded" else "Collapsed" }
-                .padding(top = 18.dp, bottom = 10.dp, start = 4.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Advanced auto leave options", style = Camu.type.heading, color = p.ink)
-                AnimatedVisibility(
-                    visible = !open,
-                    enter = expandVertically(calm()) + fadeIn(calm()),
-                    exit = shrinkVertically(calm()) + fadeOut(calm()),
-                ) {
-                    Text(
-                        scheduleSummary(schedule), style = Camu.type.caption, color = p.inkSoft,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
-                    )
-                }
+    Text("Advanced auto leave options", style = Camu.type.title, color = p.ink, modifier = Modifier.sheetStagger(0))
+    Gap(8)
+    Text(
+        "Choose which days Auto Leave covers and when you head out and come back.",
+        style = Camu.type.caption, color = p.inkSoft, modifier = Modifier.sheetStagger(1),
+    )
+    Gap(20)
+    Row(Modifier.sheetStagger(2).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        DayOfWeek.entries.forEach { day ->
+            val on = schedule.firstOrNull { it.day == day }?.enabled ?: false
+            DayChip(day, on, day == selected) {
+                if (day != selected) { haptics.tick(); selected = day }
             }
-            Icon(
-                Icons.Filled.KeyboardArrowDown, contentDescription = null,
-                tint = p.inkSoft, modifier = Modifier.size(24.dp).rotate(chevron),
-            )
         }
+    }
+
+    Column(Modifier.sheetStagger(3).fillMaxWidth()) {
+        ToggleRow(
+            "Auto Leave on ${selected.fullName()}",
+            "Camu+ sends a gate pass for this day.",
+            entry.enabled,
+            { save(entry.copy(enabled = it)) },
+            Modifier.padding(top = 14.dp),
+        )
+
         AnimatedVisibility(
-            visible = open,
-            enter = expandVertically(calm()) + fadeIn(calm()),
-            exit = shrinkVertically(calm()) + fadeOut(calm()),
+            entry.enabled,
+            enter = fadeIn(calm()) + expandVertically(calm()),
+            exit = fadeOut(calm()) + shrinkVertically(calm()),
         ) {
-            GlassCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth()) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        DayOfWeek.entries.forEach { day ->
-                            val on = schedule.firstOrNull { it.day == day }?.enabled ?: false
-                            DayChip(day, on, day == selected) {
-                                if (day != selected) { haptics.tick(); selected = day }
-                            }
-                        }
-                    }
-
-                    ToggleRow(
-                        "Auto Leave on ${selected.fullName()}",
-                        "Camu+ sends a gate pass for this day.",
-                        entry.enabled,
-                        { save(entry.copy(enabled = it)) },
-                        Modifier.padding(top = 14.dp),
-                    )
-
-                    AnimatedVisibility(
-                        entry.enabled,
-                        enter = fadeIn(calm()) + expandVertically(calm()),
-                        exit = fadeOut(calm()) + shrinkVertically(calm()),
-                    ) {
-                        Column(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                LabelledPicker("Out", entry.out, Modifier.weight(1f)) { t ->
-                                    val o = minOf(t, LATEST_OUT)
-                                    val b = if (entry.back < o.plusMinutes(MIN_GAP)) o.plusMinutes(MIN_GAP) else entry.back
-                                    save(entry.copy(out = o, back = b))
-                                }
-                                LabelledPicker("Back", entry.back, Modifier.weight(1f)) { t ->
-                                    val b = maxOf(t, EARLIEST_BACK)
-                                    val o = if (entry.out > b.minusMinutes(MIN_GAP)) b.minusMinutes(MIN_GAP) else entry.out
-                                    save(entry.copy(out = o, back = b))
-                                }
-                            }
-                        }
-                    }
-
-                    AnimatedVisibility(
-                        schedule != AutoSchedule.DEFAULT,
-                        enter = fadeIn(calm()) + expandVertically(calm()),
-                        exit = fadeOut(calm()) + shrinkVertically(calm()),
-                    ) {
-                        val src = remember { MutableInteractionSource() }
-                        Box(Modifier.fillMaxWidth().padding(top = 12.dp), contentAlignment = Alignment.Center) {
-                            Text(
-                                "Reset to default",
-                                style = Camu.type.label,
-                                color = p.inkSoft,
-                                modifier = Modifier
-                                    .pressScale(src)
-                                    .clip(CircleShape)
-                                    .clickable(src, indication = null, role = Role.Button) {
-                                        haptics.tick()
-                                        vm.updatePrefs { it.copy(schedule = AutoSchedule.DEFAULT) }
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp)
-                                    .semantics { contentDescription = "Reset to default, Thursday to Sunday, 6 AM to 9 PM" },
-                            )
-                        }
-                    }
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                LabelledPicker("Out", entry.out, Modifier.weight(1f)) { t ->
+                    val o = minOf(t, LATEST_OUT)
+                    val b = if (entry.back < o.plusMinutes(MIN_GAP)) o.plusMinutes(MIN_GAP) else entry.back
+                    save(entry.copy(out = o, back = b))
+                }
+                LabelledPicker("Back", entry.back, Modifier.weight(1f)) { t ->
+                    val b = maxOf(t, EARLIEST_BACK)
+                    val o = if (entry.out > b.minusMinutes(MIN_GAP)) b.minusMinutes(MIN_GAP) else entry.out
+                    save(entry.copy(out = o, back = b))
                 }
             }
+        }
+    }
+
+    AnimatedVisibility(
+        schedule != AutoSchedule.DEFAULT,
+        modifier = Modifier.sheetStagger(4),
+        enter = fadeIn(calm()) + expandVertically(calm()),
+        exit = fadeOut(calm()) + shrinkVertically(calm()),
+    ) {
+        val src = remember { MutableInteractionSource() }
+        Box(Modifier.fillMaxWidth().padding(top = 12.dp), contentAlignment = Alignment.Center) {
+            Text(
+                "Reset to default",
+                style = Camu.type.label,
+                color = p.inkSoft,
+                modifier = Modifier
+                    .pressScale(src)
+                    .clip(CircleShape)
+                    .clickable(src, indication = null, role = Role.Button) {
+                        haptics.tick()
+                        vm.updatePrefs { it.copy(schedule = AutoSchedule.DEFAULT) }
+                    }
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .semantics { contentDescription = "Reset to default, Thursday to Sunday, 6 AM to 9 PM" },
+            )
         }
     }
 }

@@ -14,8 +14,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.camuplus.ui.components.AutoVideo
-import app.camuplus.ui.components.CamuSheet
 import app.camuplus.ui.components.Gap
+import app.camuplus.ui.components.RootSheet
 import app.camuplus.ui.components.RowGap
 import app.camuplus.ui.components.StatusChip
 import app.camuplus.ui.theme.Camu
@@ -31,9 +31,9 @@ private const val HelpVideoAspect = 16f / 9f
 @Composable
 fun AutoLeaveHelpSheet(visible: Boolean, onClose: () -> Unit) {
     val p = Camu.colors
-    CamuSheet(visible, onClose) {
+    RootSheet(visible, onClose) {
         Text(
-            "What is Auto Leave",
+            "What is Auto Leave?",
             style = Camu.type.title,
             color = p.ink,
             modifier = Modifier.sheetStagger(0),

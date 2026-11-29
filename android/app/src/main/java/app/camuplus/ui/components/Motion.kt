@@ -46,7 +46,6 @@ fun StaggerHost(key: Any?, content: @Composable () -> Unit) {
     LaunchedEffect(state) { delay(700); state.settled = true }
     CompositionLocalProvider(LocalStagger provides state, content = content)
 }
-
 /** Rises 18 dp and fades in, [index] × 45 ms after the screen appears. */
 @Composable
 fun Modifier.enter(index: Int): Modifier {
@@ -89,6 +88,7 @@ class Haptics(
     private val vibrator: Vibrator?,
 ) {
     private var slideStep = 0
+    private var slideAmplitude = 0
 
     private fun pulse(duration: Long, amplitude: Int) {
         if (!on) return
@@ -111,16 +111,40 @@ class Haptics(
     }
     fun reject() { pulse(48, 225) }
 
-    /** Emits one stronger pulse at each drag milestone; call with 0 after a reset. */
+    /**
+     * Continuous buzz whose strength follows drag progress; call [slideEnd] when the drag
+     * finishes. Devices without amplitude control get one pulse per drag milestone instead.
+     */
     fun slideProgress(progress: Float) {
         if (progress <= 0.01f) {
-            slideStep = 0
+            slideEnd()
             return
         }
-        val step = (progress.coerceIn(0f, 1f) * 5).toInt().coerceAtMost(5)
-        if (step > slideStep) {
-            slideStep = step
-            pulse(12L + step * 4L, 90 + step * 32)
+        if (!on) return
+        val p = progress.coerceIn(0f, 1f)
+        val device = vibrator?.takeIf { it.hasVibrator() }
+        if (device == null || !device.hasAmplitudeControl()) {
+            val step = (p * 5).toInt().coerceAtMost(5)
+            if (step > slideStep) {
+                slideStep = step
+                pulse(12L + step * 4L, 90 + step * 32)
+            }
+            return
+        }
+        val amplitude = (20 + p * 235).toInt().coerceIn(1, 255)
+        // Re-issuing restarts the waveform, so only do it when the strength changes noticeably.
+        if (slideAmplitude == 0 || kotlin.math.abs(amplitude - slideAmplitude) >= 12) {
+            slideAmplitude = amplitude
+            device.vibrate(VibrationEffect.createWaveform(longArrayOf(40, 40), intArrayOf(amplitude, amplitude), 0))
+        }
+    }
+
+    /** Stops the slide vibration and resets the milestone ticks. */
+    fun slideEnd() {
+        slideStep = 0
+        if (slideAmplitude != 0) {
+            slideAmplitude = 0
+            vibrator?.cancel()
         }
     }
 }
@@ -135,14 +159,4 @@ fun rememberHaptics(): Haptics {
         Settings.System.getInt(context.contentResolver, Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) != 0
     }
     return remember(fb, on, vibrator, systemEnabled) { Haptics(on && systemEnabled, fb, vibrator) }
-}
-
-// ---------- Numbers ----------
-
-/** Counts up to [target] the first time it's shown, then follows changes smoothly. */
-@Composable
-fun countUp(target: Float): Float {
-    val a = remember { Animatable(0f) }
-    LaunchedEffect(target) { a.animateTo(target, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 60f)) }
-    return a.value
 }

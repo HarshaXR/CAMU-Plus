@@ -15,10 +15,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,9 +42,11 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.rounded.RateReview
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,17 +57,24 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import app.camuplus.ui.components.camuBlur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
@@ -89,7 +95,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.camuplus.BuildConfig
 import app.camuplus.data.ProfilePhotoState
@@ -102,8 +107,10 @@ import app.camuplus.ui.components.ButtonKind
 import app.camuplus.ui.components.CamuButton
 import app.camuplus.ui.components.Capsule
 import app.camuplus.ui.components.Gap
+import app.camuplus.ui.components.GitHubIcon
 import app.camuplus.ui.components.GlassCard
 import app.camuplus.ui.components.InnerShape
+import app.camuplus.ui.components.RootSheet
 import app.camuplus.ui.components.ScreenHeader
 import app.camuplus.ui.components.SectionTitle
 import app.camuplus.ui.components.ToggleRow
@@ -116,6 +123,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val REVIEW_FIRST_SETTINGS_VISIT = 6
+private const val REVIEW_EVERY_SETTINGS_VISITS = 25
+private const val REVIEW_PROMPT_GAP_MS = 7L * 24 * 60 * 60 * 1000
+
+// Reduce only this heading item's trailing space; shared section-title spacing stays unchanged.
+private fun Modifier.tightenSectionTitleGap(): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    val reduction = 8.dp.roundToPx().coerceAtMost(placeable.height)
+    layout(placeable.width, placeable.height - reduction) {
+        placeable.placeRelative(0, 0)
+    }
+}
 
 @Composable
 fun SettingsScreen(vm: AppViewModel) {
@@ -131,12 +151,32 @@ fun SettingsScreen(vm: AppViewModel) {
     var checking by remember { mutableStateOf(false) }
     var checkResult by remember { mutableStateOf<String?>(null) }
     var showPrivacy by remember { mutableStateOf(false) }
-    var confirmingSignOut by remember { mutableStateOf(false) }
-    val backdropBlur by animateDpAsState(if (showPrivacy || confirmingSignOut) 14.dp else 0.dp, calm(), label = "backdropBlur")
+    var showFeedback by remember { mutableStateOf(false) }
+    var showReviewPrompt by rememberSaveable { mutableStateOf(false) }
+    var settingsVisitCounted by rememberSaveable { mutableStateOf(false) }
     var aboutOpen by rememberSaveable { mutableStateOf(false) }
 
+    LaunchedEffect(Unit) {
+        if (settingsVisitCounted) return@LaunchedEffect
+        settingsVisitCounted = true
+        val visits = prefs.reviewSettingsVisits + 1
+        val now = System.currentTimeMillis()
+        val cadenceReached = visits == REVIEW_FIRST_SETTINGS_VISIT ||
+            (visits > REVIEW_FIRST_SETTINGS_VISIT &&
+                (visits - REVIEW_FIRST_SETTINGS_VISIT) % REVIEW_EVERY_SETTINGS_VISITS == 0)
+        val promptDue = !prefs.reviewPromptDismissed &&
+            cadenceReached &&
+            now - prefs.reviewPromptLastShownAt >= REVIEW_PROMPT_GAP_MS
+        vm.updatePrefs {
+            it.copy(
+                reviewSettingsVisits = visits,
+                reviewPromptLastShownAt = if (promptDue) now else it.reviewPromptLastShownAt,
+            )
+        }
+        if (promptDue) showReviewPrompt = true
+    }
+
     Box(Modifier.fillMaxSize()) {
-      Box(Modifier.fillMaxSize().camuBlur(backdropBlur)) {
        TabScreen(vm) {
         item("head") { ScreenHeader("Profile", modifier = Modifier.padding(horizontal = 4.dp).enter(0)) }
 
@@ -166,7 +206,7 @@ fun SettingsScreen(vm: AppViewModel) {
             }
         }
 
-        item("prefs-title") { SectionTitle("Preferences", Modifier.enter(2)) }
+        item("prefs-title") { SectionTitle("Preferences", Modifier.enter(2).tightenSectionTitleGap()) }
         item("prefs") {
             GlassCard(Modifier.fillMaxWidth().enter(3), padding = 16.dp) {
                 Column {
@@ -182,7 +222,7 @@ fun SettingsScreen(vm: AppViewModel) {
             }
         }
 
-        item("theme-title") { SectionTitle("Appearance", Modifier.enter(4)) }
+        item("theme-title") { SectionTitle("Appearance", Modifier.enter(4).tightenSectionTitleGap()) }
         item("theme") {
             GlassCard(Modifier.fillMaxWidth().enter(4), padding = 16.dp) {
                 Column {
@@ -201,7 +241,7 @@ fun SettingsScreen(vm: AppViewModel) {
             }
         }
 
-        item("parent-title") { SectionTitle("Parent approval", Modifier.enter(4)) }
+        item("parent-title") { SectionTitle("Parent approval", Modifier.enter(4).tightenSectionTitleGap()) }
         item("parent") {
             GlassCard(Modifier.fillMaxWidth().enter(4)) {
                 Column {
@@ -219,33 +259,93 @@ fun SettingsScreen(vm: AppViewModel) {
             }
         }
 
-        item("update-title") { SectionTitle("Updates", Modifier.enter(5), detail = "Version ${BuildConfig.VERSION_NAME}") }
+        item("update-title") {
+            SectionTitle("Updates", Modifier.enter(5).tightenSectionTitleGap(), detail = "Version ${BuildConfig.VERSION_NAME}")
+        }
         item("update") {
             GlassCard(Modifier.fillMaxWidth().enter(5)) {
                 Column {
                     val u = update
                     when {
-                        !UpdateChecker.enabled -> Text("Update checks switch on once Camu+ has a GitHub home.", style = Camu.type.body, color = p.inkSoft)
+                        !UpdateChecker.enabled -> {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("UPDATE CHECKS", style = Camu.type.caption, color = p.inkSoft, modifier = Modifier.weight(1f))
+                                Text(
+                                    "UNAVAILABLE",
+                                    style = Camu.type.caption,
+                                    color = p.inkSoft,
+                                    modifier = Modifier.clip(Capsule).background(p.inkFaint.copy(alpha = 0.18f))
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                            Text(
+                                "Update checks switch on once Camu+ has a GitHub home.",
+                                style = Camu.type.body, color = p.inkSoft, modifier = Modifier.padding(top = 10.dp),
+                            )
+                        }
                         u != null -> {
-                            Text("Version ${u.version} is available", style = Camu.type.bodyStrong, color = p.ink)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Version ${u.version}", style = Camu.type.bodyStrong, color = p.ink)
+                                    Text("A newer version is ready.", style = Camu.type.caption, color = p.inkSoft, modifier = Modifier.padding(top = 3.dp))
+                                }
+                                Text(
+                                    "AVAILABLE",
+                                    style = Camu.type.caption,
+                                    color = p.good,
+                                    modifier = Modifier.clip(Capsule).background(p.good.copy(alpha = 0.12f))
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
                             CamuButton(
                                 if (u.downloadUrl == u.pageUrl) "View release" else "Download update",
                                 { uri.openUri(u.downloadUrl) },
-                                Modifier.padding(top = 12.dp),
+                                Modifier.padding(top = 14.dp),
                                 explanation = if (u.downloadUrl == u.pageUrl) "Opens the release page on GitHub." else "Opens the APK on GitHub. Installing it keeps your sign-in and settings.",
                             )
                         }
                         else -> {
-                            Text(checkResult ?: "You're on the latest version.", style = Camu.type.body, color = p.inkSoft)
-                            CamuButton("Check for updates", {
-                                checking = true
-                                scope.launch {
-                                    val r = UpdateChecker.check()
-                                    checkResult = if (r == null) "You're up to date." else null
-                                    if (r != null) vm.setUpdate(r)
-                                    checking = false
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        if (checking) "Checking for updates…" else checkResult ?: "Check for a newer version",
+                                        style = Camu.type.bodyStrong, color = p.ink,
+                                    )
+                                    if (!checking && checkResult == null) {
+                                        Text(
+                                            "See whether a newer version is available.",
+                                            style = Camu.type.caption, color = p.inkSoft, modifier = Modifier.padding(top = 3.dp),
+                                        )
+                                    }
                                 }
-                            }, Modifier.padding(top = 12.dp), kind = ButtonKind.Glass, loading = checking)
+                                Text(
+                                    when {
+                                        checking -> "CHECKING"
+                                        checkResult != null -> "UP TO DATE"
+                                        else -> "READY"
+                                    },
+                                    style = Camu.type.caption,
+                                    color = if (checkResult != null && !checking) p.good else p.inkSoft,
+                                    modifier = Modifier.clip(Capsule)
+                                        .background((if (checkResult != null && !checking) p.good else p.inkFaint).copy(alpha = 0.12f))
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                            CamuButton(
+                                "Check for updates",
+                                {
+                                    checking = true
+                                    scope.launch {
+                                        val r = UpdateChecker.check()
+                                        checkResult = if (r == null) "You're up to date." else null
+                                        if (r != null) vm.setUpdate(r)
+                                        checking = false
+                                    }
+                                },
+                                Modifier.padding(top = 14.dp),
+                                kind = ButtonKind.Glass,
+                                loading = checking,
+                            )
                         }
                     }
                 }
@@ -255,30 +355,29 @@ fun SettingsScreen(vm: AppViewModel) {
         item("account-title") { SectionTitle("Account", Modifier.enter(6)) }
         item("account") {
             GlassCard(Modifier.fillMaxWidth().enter(7)) {
-                SlideToSignOut(onConfirmingChange = { confirmingSignOut = it }) { vm.signOut() }
+                SlideToSignOut { vm.signOut() }
             }
         }
 
         item("coffee") { CoffeeRow(Modifier.enter(8)) }
+        item("feedback") { FeedbackRow(Modifier.enter(8)) { showFeedback = true } }
         item("about") { About(Modifier.enter(8)) { showPrivacy = true } }
        }
-      }
 
-      AnimatedVisibility(showPrivacy, enter = fadeIn(calm()), exit = fadeOut(calm())) {
-          Box(
-              Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
-                  .clickable(remember { MutableInteractionSource() }, indication = null) { showPrivacy = false },
-              contentAlignment = Alignment.Center,
-          ) {}
-      }
-      AnimatedVisibility(
-          showPrivacy,
-          enter = fadeIn(calm()) + scaleIn(calm(), 0.92f) + slideInHorizontally { 0 },
-          exit = fadeOut(calm()) + scaleOut(calm(), 0.92f),
-          modifier = Modifier.align(Alignment.Center),
-      ) {
-          PrivacySheet { showPrivacy = false }
-      }
+      PrivacySheet(showPrivacy) { showPrivacy = false }
+      FeedbackSheet(visible = showFeedback, onClose = { showFeedback = false })
+      ReviewPromptFlyout(
+          visible = showReviewPrompt,
+          onClose = { showReviewPrompt = false },
+          onFeedback = {
+              showReviewPrompt = false
+              showFeedback = true
+          },
+          onDismissForever = {
+              vm.updatePrefs { it.copy(reviewPromptDismissed = true) }
+              showReviewPrompt = false
+          },
+      )
     }
 }
 
@@ -315,7 +414,7 @@ private fun ProfilePhoto(path: String?, firstName: String, lastName: String, mod
 }
 
 @Composable
-private fun SlideToSignOut(onConfirmingChange: (Boolean) -> Unit, onSignOut: () -> Unit) {
+private fun SlideToSignOut(onSignOut: () -> Unit) {
     val p = Camu.colors
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -325,29 +424,40 @@ private fun SlideToSignOut(onConfirmingChange: (Boolean) -> Unit, onSignOut: () 
     val haptics = rememberHaptics()
     var completed by remember { mutableStateOf(false) }
     var showConfirmation by remember { mutableStateOf(false) }
-    // The dialog lives in its own window, so the screen behind it is blurred by the caller.
-    LaunchedEffect(showConfirmation) { onConfirmingChange(showConfirmation) }
     val requestConfirmation = {
         if (!completed) {
             completed = true
             showConfirmation = true
-            haptics.slideProgress(1f)
+            haptics.slideEnd()
+            haptics.confirm()
         }
     }
+    val cancel = {
+        showConfirmation = false
+        completed = false
+        haptics.slideEnd()
+        scope.launch { thumbOffset.animateTo(0f, spring()) }
+        Unit
+    }
+    DisposableEffect(haptics) { onDispose { haptics.slideEnd() } }
 
     BoxWithConstraints(
         Modifier
             .fillMaxWidth()
             .height(56.dp)
             .clip(Capsule)
-            .background(p.bad.copy(alpha = 0.12f))
-            .border(1.dp, p.bad.copy(alpha = 0.35f), Capsule),
+            .background(p.danger.copy(alpha = 0.10f))
+            .border(1.dp, p.danger.copy(alpha = 0.35f), Capsule),
         contentAlignment = Alignment.CenterStart,
     ) {
-        val maxTravel = with(density) {
-            (constraints.maxWidth.toFloat() - thumbSize.toPx() - inset.toPx() * 2).coerceAtLeast(0f)
-        }
+        val widthPx = constraints.maxWidth.toFloat()
+        val thumbPx = with(density) { thumbSize.toPx() }
+        val insetPx = with(density) { inset.toPx() }
+        val maxTravel = (widthPx - thumbPx - insetPx * 2).coerceAtLeast(0f)
         val progress = if (maxTravel == 0f) 0f else (thumbOffset.value / maxTravel).coerceIn(0f, 1f)
+        // 0 at rest, 1 once the thumb has moved its own width: the trail is out from under it.
+        val engaged = (thumbOffset.value / thumbPx).coerceIn(0f, 1f)
+        val trailEnd = insetPx * 2 + thumbPx + thumbOffset.value
         Box(
             Modifier
                 .fillMaxWidth()
@@ -364,6 +474,8 @@ private fun SlideToSignOut(onConfirmingChange: (Boolean) -> Unit, onSignOut: () 
                             }
                             if (value >= 1f && !completed) {
                                 requestConfirmation()
+                            } else {
+                                haptics.slideEnd()
                             }
                         }
                         true
@@ -372,21 +484,19 @@ private fun SlideToSignOut(onConfirmingChange: (Boolean) -> Unit, onSignOut: () 
                 .pointerInput(maxTravel) {
                     detectDragGestures(
                         onDragEnd = {
+                            haptics.slideEnd()
                             scope.launch {
                                 if (thumbOffset.value >= maxTravel * 0.95f && !completed) {
                                     thumbOffset.animateTo(maxTravel, spring())
                                     requestConfirmation()
                                 } else {
                                     thumbOffset.animateTo(0f, spring())
-                                    haptics.slideProgress(0f)
                                 }
                             }
                         },
                         onDragCancel = {
-                            scope.launch {
-                                thumbOffset.animateTo(0f, spring())
-                                haptics.slideProgress(0f)
-                            }
+                            haptics.slideEnd()
+                            scope.launch { thumbOffset.animateTo(0f, spring()) }
                         },
                     ) { change, dragAmount ->
                         change.consume()
@@ -399,53 +509,60 @@ private fun SlideToSignOut(onConfirmingChange: (Boolean) -> Unit, onSignOut: () 
                 },
             contentAlignment = Alignment.CenterStart,
         ) {
-            Text("Slide to sign out", style = Camu.type.bodyStrong, color = p.bad, modifier = Modifier.align(Alignment.Center))
+            Text(
+                "Slide to sign out",
+                style = Camu.type.bodyStrong,
+                color = p.danger,
+                modifier = Modifier.align(Alignment.Center),
+            )
             Box(
                 Modifier
-                    .offset { IntOffset((inset.toPx() + thumbOffset.value).toInt(), 0) }
-                    .size(thumbSize)
+                    .width(with(density) { trailEnd.toDp() })
+                    .fillMaxHeight()
+                    .graphicsLayer { alpha = engaged * (0.55f + 0.45f * progress) }
                     .clip(Capsule)
-                    .background(p.bad),
+                    .background(p.danger),
+            )
+            // White copy of the label, clipped to the trail's capsule so letters turn white as it passes.
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .drawWithContent {
+                        val trail = Path().apply {
+                            addRoundRect(
+                                RoundRect(0f, 0f, trailEnd, size.height, CornerRadius(size.height / 2f)),
+                            )
+                        }
+                        clipPath(trail) { this@drawWithContent.drawContent() }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
-                Text("→", style = Camu.type.bodyStrong, color = p.canvas)
+                Text("Slide to sign out", style = Camu.type.bodyStrong, color = Color.White)
+            }
+            Box(
+                Modifier
+                    .offset { IntOffset((insetPx + thumbOffset.value).toInt(), 0) }
+                    .size(thumbSize)
+                    .clip(Capsule)
+                    .background(lerp(p.danger, Color.White, engaged)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("→", style = Camu.type.bodyStrong, color = lerp(Color.White, p.danger, engaged))
             }
         }
     }
 
-    if (showConfirmation) {
-        Dialog(onDismissRequest = {
-            showConfirmation = false
-            completed = false
-            haptics.slideProgress(0f)
-            scope.launch { thumbOffset.animateTo(0f, spring()) }
-        }) {
-            GlassCard(Modifier.fillMaxWidth().padding(24.dp), padding = 22.dp) {
-                Column {
-                    Text("Sign out?", style = Camu.type.heading, color = p.ink)
-                    Text(
-                        "Are you sure you want to sign out of Camu+?",
-                        style = Camu.type.body, color = p.inkSoft, modifier = Modifier.padding(top = 10.dp),
-                    )
-                    CamuButton(
-                        "Sign out",
-                        onSignOut,
-                        Modifier.fillMaxWidth().padding(top = 18.dp),
-                        kind = ButtonKind.Danger,
-                    )
-                    CamuButton(
-                        "Cancel",
-                        {
-                            showConfirmation = false
-                            completed = false
-                            haptics.slideProgress(0f)
-                            scope.launch { thumbOffset.animateTo(0f, spring()) }
-                        },
-                        Modifier.fillMaxWidth().padding(top = 10.dp),
-                        kind = ButtonKind.Glass,
-                    )
-                }
-            }
+    RootSheet(visible = showConfirmation, onClose = cancel) {
+        Text("Sign out?", style = Camu.type.title, color = p.ink, modifier = Modifier.sheetStagger(0))
+        Gap(10)
+        Text(
+            "Are you sure you want to sign out of Camu+?",
+            style = Camu.type.body, color = p.inkSoft, modifier = Modifier.sheetStagger(1),
+        )
+        Gap(26)
+        Column(Modifier.sheetStagger(2).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            CamuButton("Sign out", onSignOut, Modifier.fillMaxWidth(), kind = ButtonKind.Danger)
+            CamuButton("Cancel", cancel, Modifier.fillMaxWidth(), kind = ButtonKind.Glass)
         }
     }
 }
@@ -607,7 +724,7 @@ private fun CoffeeRow(modifier: Modifier = Modifier) {
                 Text("☕", fontSize = 22.sp)
             }
             Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                Text("Buy me a coffee", style = Camu.type.bodyStrong, color = p.ink)
+                Text("Buy me a coffee (or limonata)", style = Camu.type.bodyStrong, color = p.ink)
                 Text("Support Camu+ ❤️", style = Camu.type.caption, color = p.inkSoft, modifier = Modifier.padding(top = 2.dp))
             }
             Icon(
@@ -619,33 +736,125 @@ private fun CoffeeRow(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun PrivacySheet(onDone: () -> Unit) {
+private fun FeedbackRow(modifier: Modifier = Modifier, onOpen: () -> Unit) {
     val p = Camu.colors
-    Box(
-        Modifier.fillMaxWidth().padding(horizontal = 28.dp)
-            .clip(RoundedCornerShape(30.dp)).background(p.canvas).padding(28.dp),
+    val haptics = rememberHaptics()
+    val src = remember { MutableInteractionSource() }
+    GlassCard(
+        modifier
+            .fillMaxWidth()
+            .pressScale(src)
+            .clip(InnerShape)
+            .clickable(src, indication = null, role = Role.Button) { haptics.tick(); onOpen() },
+        shape = InnerShape,
+        padding = 16.dp,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)).background(p.ink),
+                Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(p.inkFaint),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Filled.Lock, contentDescription = "Privacy", tint = p.canvas, modifier = Modifier.size(26.dp))
+                Icon(Icons.Rounded.RateReview, contentDescription = null, tint = p.ink, modifier = Modifier.size(22.dp))
             }
-            Gap(16)
-            Text("Privacy", style = Camu.type.title.copy(fontSize = 30.sp), color = p.ink)
-            Gap(18)
+            Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                Text("Send feedback", style = Camu.type.bodyStrong, color = p.ink)
+                Text("Tell me what to fix or build next", style = Camu.type.caption, color = p.inkSoft, modifier = Modifier.padding(top = 2.dp))
+            }
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null,
+                tint = p.inkSoft, modifier = Modifier.size(24.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReviewPromptFlyout(
+    visible: Boolean,
+    onClose: () -> Unit,
+    onFeedback: () -> Unit,
+    onDismissForever: () -> Unit,
+) {
+    val p = Camu.colors
+    RootSheet(visible = visible, onClose = onClose) {
+        Text("Enjoying Camu+?", style = Camu.type.title, color = p.ink, modifier = Modifier.sheetStagger(0))
+        Gap(8)
+        Text(
+            "If Camu+ has been useful, share a quick note about what you'd like to see next.",
+            style = Camu.type.body,
+            color = p.inkSoft,
+            modifier = Modifier.sheetStagger(1),
+        )
+        Gap(22)
+        Column(Modifier.sheetStagger(2).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            CamuButton("Share feedback 👋", onFeedback, Modifier.fillMaxWidth())
+            CamuButton("Maybe later", onClose, Modifier.fillMaxWidth(), kind = ButtonKind.Glass)
+        }
+        Gap(6)
+        val src = remember { MutableInteractionSource() }
+        Text(
+            "Don't ask again",
+            style = Camu.type.caption,
+            color = p.inkSoft,
+            modifier = Modifier
+                .sheetStagger(3)
+                .clickable(src, indication = null, role = Role.Button, onClick = onDismissForever)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        )
+    }
+}
+
+@Composable
+private fun PrivacySheet(visible: Boolean, onDone: () -> Unit) {
+    val p = Camu.colors
+    RootSheet(visible = visible, onClose = onDone) {
+        Box(
+            Modifier.sheetStagger(0).size(56.dp).clip(RoundedCornerShape(16.dp)).background(p.ink),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Filled.Lock, contentDescription = "Privacy", tint = p.canvas, modifier = Modifier.size(26.dp))
+        }
+        Gap(16)
+        Text("Privacy", style = Camu.type.title, color = p.ink, modifier = Modifier.sheetStagger(1))
+        Gap(12)
+        Column(Modifier.sheetStagger(2), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             listOf(
                 "Camu+ is an open-source app.",
                 "The source code is available to view on GitHub.",
                 "All data is fetched directly from Camu's API.",
                 "No one, not even the developer, can access your data.",
             ).forEach {
-                Text(it, style = Camu.type.body, color = p.inkSoft, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 6.dp))
+                Text(it, style = Camu.type.body, color = p.inkSoft)
             }
-            Gap(22)
-            CamuButton("Done", onDone, Modifier.fillMaxWidth())
         }
+        Gap(26)
+        CamuButton("Done", onDone, Modifier.sheetStagger(3).fillMaxWidth())
+        Gap(10)
+        PrivacyGitHubAction(Modifier.sheetStagger(4))
+    }
+}
+
+@Composable
+private fun PrivacyGitHubAction(modifier: Modifier = Modifier) {
+    val p = Camu.colors
+    val uri = LocalUriHandler.current
+    val haptics = rememberHaptics()
+    val src = remember { MutableInteractionSource() }
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .clip(Capsule)
+            .background(p.inkFaint)
+            .clickable(src, indication = null, role = Role.Button) {
+                haptics.tick()
+                uri.openUri("https://github.com/${BuildConfig.GITHUB_REPO}")
+            },
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(GitHubIcon, contentDescription = null, tint = p.ink, modifier = Modifier.size(18.dp))
+        Text("View CAMU+ on Github", style = Camu.type.bodyStrong, color = p.ink)
     }
 }
 

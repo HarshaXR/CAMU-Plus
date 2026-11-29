@@ -10,10 +10,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,7 +31,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -54,14 +52,15 @@ import app.camuplus.ui.TabScreen
 import app.camuplus.ui.components.ButtonKind
 import app.camuplus.ui.components.CamuButton
 import app.camuplus.ui.components.Capsule
+import app.camuplus.ui.components.Gap
 import app.camuplus.ui.components.GlassCard
 import app.camuplus.ui.components.InnerShape
+import app.camuplus.ui.components.RootSheet
 import app.camuplus.ui.components.RowGap
 import app.camuplus.ui.components.ScreenHeader
 import app.camuplus.ui.components.StatusChip
 import app.camuplus.ui.components.ToggleRow
 import app.camuplus.ui.components.calm
-import app.camuplus.ui.components.camuBlur
 import app.camuplus.ui.components.enter
 import app.camuplus.ui.components.pressScale
 import app.camuplus.ui.components.rememberHaptics
@@ -83,70 +82,59 @@ fun LeaveScreen(vm: AppViewModel) {
     val openHelp = LocalOpenAutoLeaveHelp.current
     val openHistory = LocalOpenLeaveHistory.current
 
-    var askingParent by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
-        val backdropBlur by animateDpAsState(if (onboardingPage == "approval" || askingParent) 24.dp else 0.dp, calm(), label = "leaveBlur")
-        Box(Modifier.fillMaxSize().camuBlur(backdropBlur)) {
-            TabScreen(vm) {
-                item("head") {
-                    ScreenHeader("Leave", modifier = Modifier.padding(horizontal = 4.dp).enter(0), trailing = { HelpButton(openHelp) })
+        TabScreen(vm) {
+            item("head") {
+                ScreenHeader("Leave", modifier = Modifier.padding(horizontal = 4.dp).enter(0), trailing = { HelpButton(openHelp) })
+            }
+            when (onboardingPage) {
+                "intro" -> {
+                    item("hero") {
+                        AutoHero(
+                            title = "Meet\nAuto Leave",
+                            body = "Camu+ applies your gate passes for the week in a single tap — or automatically once outing opens. Link a parent account to approve them too.",
+                            modifier = Modifier.padding(top = 4.dp).enter(0),
+                        )
+                    }
+                    item("continue") {
+                        CamuButton(
+                            "Continue",
+                            {
+                                vm.updatePrefs { it.copy(autoLeaveIntroSeen = true) }
+                                onboardingPage = if (parentEmail != null) "controls" else "approval"
+                            },
+                            Modifier.fillMaxWidth().enter(1),
+                        )
+                    }
                 }
-                when (onboardingPage) {
-                    "intro" -> {
-                        item("hero") {
-                            AutoHero(
-                                title = "Meet\nAuto Leave",
-                                body = "Camu+ applies your gate passes for the week in a single tap — or automatically once outing opens. Link a parent account to approve them too.",
-                                modifier = Modifier.padding(top = 4.dp).enter(0),
-                            )
-                        }
-                        item("continue") {
-                            CamuButton(
-                                "Continue",
-                                {
-                                    vm.updatePrefs { it.copy(autoLeaveIntroSeen = true) }
-                                    onboardingPage = if (parentEmail != null) "controls" else "approval"
-                                },
-                                Modifier.fillMaxWidth().enter(1),
-                            )
-                        }
-                    }
-                    else -> {
-                        item("gate") { GatePassCard(vm, Modifier.padding(top = 20.dp).enter(1)) }
-                        item("auto") { AutoApplyRow(vm, Modifier.enter(2)) { askingParent = it } }
+                else -> {
+                    item("gate") { GatePassCard(vm, Modifier.padding(top = 20.dp).enter(1)) }
+                    item("auto") { AutoApplyRow(vm, Modifier.enter(2)) }
 
-                        item("advanced") { AdvancedAutoLeaveSection(vm, Modifier.enter(3)) }
-                        item("history") { HistoryRow(snap.leaves.size, openHistory, Modifier.enter(4)) }
-                    }
+                    item("advanced") { AdvancedAutoLeaveSection(vm, Modifier.enter(3)) }
+                    item("history") { HistoryRow(snap.leaves.size, openHistory, Modifier.enter(4)) }
                 }
             }
         }
-        if (onboardingPage == "approval") {
-            Dialog(onDismissRequest = {}) {
-                GlassCard(Modifier.fillMaxWidth().padding(24.dp), padding = 22.dp) {
-                    Column {
-                        Text("Set up parent approval?", style = Camu.type.heading, color = p.ink)
-                        Text(
-                            "Would you like to set up parent approval so outings can be automatically approved too?",
-                            style = Camu.type.body, color = p.inkSoft, modifier = Modifier.padding(top = 10.dp),
-                        )
-                        Text(
-                            "You can also turn on parent approval later in Profile.",
-                            style = Camu.type.caption, color = p.inkSoft, modifier = Modifier.padding(top = 8.dp),
-                        )
-                        CamuButton(
-                            "Set up parent approval",
-                            { onboardingPage = "controls"; openAutoApprove() },
-                            Modifier.fillMaxWidth().padding(top = 18.dp),
-                        )
-                        CamuButton(
-                            "Not now",
-                            { onboardingPage = "controls" },
-                            Modifier.fillMaxWidth().padding(top = 10.dp),
-                            kind = ButtonKind.Danger,
-                        )
-                    }
-                }
+        // An onboarding question: it has to be answered, so the sheet can't be swiped away.
+        RootSheet(visible = onboardingPage == "approval", onClose = {}, dismissible = false) {
+            Text("Set up parent approval?", style = Camu.type.title, color = p.ink, modifier = Modifier.sheetStagger(0))
+            Gap(10)
+            Column(Modifier.sheetStagger(1), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Would you like to set up parent approval so outings can be automatically approved too?",
+                    style = Camu.type.body, color = p.inkSoft,
+                )
+                Text("You can also turn on parent approval later in Profile.", style = Camu.type.caption, color = p.inkSoft)
+            }
+            Gap(26)
+            Column(Modifier.sheetStagger(2).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                CamuButton(
+                    "Set up parent approval",
+                    { onboardingPage = "controls"; openAutoApprove() },
+                    Modifier.fillMaxWidth(),
+                )
+                CamuButton("Not now", { onboardingPage = "controls" }, Modifier.fillMaxWidth(), kind = ButtonKind.Glass)
             }
         }
     }
@@ -238,14 +226,12 @@ private fun GatePassCard(vm: AppViewModel, modifier: Modifier) {
 }
 
 @Composable
-private fun AutoApplyRow(vm: AppViewModel, modifier: Modifier, onAskingChange: (Boolean) -> Unit) {
+private fun AutoApplyRow(vm: AppViewModel, modifier: Modifier) {
     val p = Camu.colors
     val prefs by vm.prefs.collectAsStateWithLifecycle()
     val parentEmail by vm.parentEmail.collectAsStateWithLifecycle()
     val openAutoApprove = LocalOpenAutoApprove.current
     var askParent by remember { mutableStateOf(false) }
-    // The dialog has its own window, so LeaveScreen blurs the page behind it.
-    LaunchedEffect(askParent) { onAskingChange(askParent) }
     GlassCard(modifier.fillMaxWidth(), padding = 16.dp) {
         Column {
             ToggleRow(
@@ -269,32 +255,25 @@ private fun AutoApplyRow(vm: AppViewModel, modifier: Modifier, onAskingChange: (
             )
         }
     }
-    if (askParent) {
-        Dialog(onDismissRequest = { askParent = false }) {
-            GlassCard(Modifier.fillMaxWidth().padding(24.dp), padding = 22.dp) {
-                Column {
-                    Text("Parent login needed", style = Camu.type.heading, color = p.ink)
-                    Text(
-                        "Auto approval works through your parent's Camu account. Add a parent login in Profile to turn it on.",
-                        style = Camu.type.body, color = p.inkSoft, modifier = Modifier.padding(top = 10.dp),
-                    )
-                    CamuButton(
-                        "Add parent login",
-                        {
-                            askParent = false
-                            vm.updatePrefs { it.copy(autoApprove = true) }
-                            openAutoApprove()
-                        },
-                        Modifier.fillMaxWidth().padding(top = 18.dp),
-                    )
-                    CamuButton(
-                        "Not now",
-                        { askParent = false },
-                        Modifier.fillMaxWidth().padding(top = 10.dp),
-                        kind = ButtonKind.Glass,
-                    )
-                }
-            }
+    RootSheet(visible = askParent, onClose = { askParent = false }) {
+        Text("Parent login needed", style = Camu.type.title, color = p.ink, modifier = Modifier.sheetStagger(0))
+        Gap(10)
+        Text(
+            "Auto approval works through your parent's Camu account. Add a parent login in Profile to turn it on.",
+            style = Camu.type.body, color = p.inkSoft, modifier = Modifier.sheetStagger(1),
+        )
+        Gap(26)
+        Column(Modifier.sheetStagger(2).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            CamuButton(
+                "Add parent login",
+                {
+                    askParent = false
+                    vm.updatePrefs { it.copy(autoApprove = true) }
+                    openAutoApprove()
+                },
+                Modifier.fillMaxWidth(),
+            )
+            CamuButton("Not now", { askParent = false }, Modifier.fillMaxWidth(), kind = ButtonKind.Glass)
         }
     }
 }

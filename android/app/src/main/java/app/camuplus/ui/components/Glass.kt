@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.camuplus.ui.Notice
@@ -95,22 +96,24 @@ fun GlassCard(
 
 /** Live backdrop blur for floating chrome (nav bar, toast): content really blurs as it passes under. */
 @Composable
-fun Modifier.liquidGlass(state: HazeState, shape: Shape = Capsule): Modifier {
+fun Modifier.liquidGlass(state: HazeState, shape: Shape = Capsule, lightFillScale: Float = 1f): Modifier {
     val p = Camu.colors
     if (LocalBatterySaver.current) return this.clip(shape).background(p.sheet).border(1.dp, rimBrush(p), shape)
+    // Thins the frosted fill on light palettes only (the nav bar uses this so its lens reads clearly).
+    val fillScale = if (p.canvas.luminance() > 0.5f) lightFillScale else 1f
     return this
         .clip(shape)
         .hazeEffect(
             state = state,
             style = HazeStyle(
                 backgroundColor = p.canvas,
-                tints = listOf(HazeTint(p.chromeTint)),
+                tints = listOf(HazeTint(p.chromeTint.copy(alpha = p.chromeTint.alpha * fillScale))),
                 blurRadius = 26.dp,
                 noiseFactor = 0.04f,
                 fallbackTint = HazeTint(p.canvas.copy(alpha = 0.92f)),
             ),
         )
-        .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = if (p.dark) 0.06f else 0.22f), Color.Transparent)))
+        .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = (if (p.dark) 0.06f else 0.22f) * fillScale), Color.Transparent)))
         .border(1.dp, rimBrush(p), shape)
 }
 

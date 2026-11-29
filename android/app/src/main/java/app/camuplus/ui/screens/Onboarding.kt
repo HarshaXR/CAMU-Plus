@@ -10,15 +10,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,11 +43,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import app.camuplus.ui.components.camuBlur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -61,8 +54,10 @@ import app.camuplus.ui.components.ButtonKind
 import app.camuplus.ui.components.CamuButton
 import app.camuplus.ui.components.Capsule
 import app.camuplus.ui.components.Gap
+import app.camuplus.ui.components.GitHubRepoButton
 import app.camuplus.ui.components.GlassCard
 import app.camuplus.ui.components.GlassField
+import app.camuplus.ui.components.RootSheet
 import app.camuplus.ui.components.calm
 import app.camuplus.ui.components.enter
 import app.camuplus.ui.components.pressScale
@@ -81,7 +76,6 @@ fun OnboardingFlow(vm: AppViewModel) {
     Box(Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = step,
-            modifier = Modifier.camuBlur(if (showPrivacy) 14.dp else 0.dp),
             transitionSpec = {
                 val forward = targetState == Step.SignIn
                 val dir = if (forward) 1 else -1
@@ -96,22 +90,7 @@ fun OnboardingFlow(vm: AppViewModel) {
             }
         }
 
-        // Privacy sheet.
-        AnimatedVisibility(showPrivacy, enter = fadeIn(calm()), exit = fadeOut(calm())) {
-            Box(
-                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
-                    .clickable(remember { MutableInteractionSource() }, indication = null) { showPrivacy = false },
-                contentAlignment = Alignment.Center,
-            ) {}
-        }
-        AnimatedVisibility(
-            showPrivacy,
-            enter = fadeIn(calm()) + scaleIn(calm(), 0.92f) + slideInHorizontally { 0 },
-            exit = fadeOut(calm()) + scaleOut(calm(), 0.92f),
-            modifier = Modifier.align(Alignment.Center),
-        ) {
-            PrivacySheet { showPrivacy = false }
-        }
+        PrivacySheet(showPrivacy) { showPrivacy = false }
     }
 }
 
@@ -192,33 +171,32 @@ private fun SignIn(vm: AppViewModel, onPrivacy: () -> Unit) {
 }
 
 @Composable
-private fun PrivacySheet(onDone: () -> Unit) {
+private fun PrivacySheet(visible: Boolean, onDone: () -> Unit) {
     val p = Camu.colors
-    Box(
-        Modifier.fillMaxWidth().padding(horizontal = 28.dp)
-            .clip(RoundedCornerShape(30.dp)).background(p.canvas).padding(28.dp),
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(
-                Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)).background(p.ink),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Filled.Lock, contentDescription = "Privacy", tint = p.canvas, modifier = Modifier.size(26.dp))
-            }
-            Gap(16)
-            Text("Privacy", style = Camu.type.title.copy(fontSize = 30.sp), color = p.ink)
-            Gap(18)
+    RootSheet(visible = visible, onClose = onDone) {
+        Box(
+            Modifier.sheetStagger(0).size(56.dp).clip(RoundedCornerShape(16.dp)).background(p.ink),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Filled.Lock, contentDescription = "Privacy", tint = p.canvas, modifier = Modifier.size(26.dp))
+        }
+        Gap(16)
+        Text("Privacy", style = Camu.type.title, color = p.ink, modifier = Modifier.sheetStagger(1))
+        Gap(12)
+        Column(Modifier.sheetStagger(2), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             listOf(
                 "Camu+ is an open-source app.",
                 "The source code is available to view on GitHub.",
                 "All data is fetched directly from Camu's API.",
                 "No one, not even the developer, can access your data.",
             ).forEach {
-                Text(it, style = Camu.type.body, color = p.inkSoft, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 6.dp))
+                Text(it, style = Camu.type.body, color = p.inkSoft)
             }
-            Gap(22)
-            CamuButton("Done", onDone, Modifier.fillMaxWidth())
         }
+        Gap(26)
+        CamuButton("Done", onDone, Modifier.sheetStagger(3).fillMaxWidth())
+        Gap(10)
+        GitHubRepoButton(Modifier.sheetStagger(4))
     }
 }
 

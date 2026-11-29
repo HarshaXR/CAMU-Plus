@@ -1,8 +1,8 @@
 package app.camuplus.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -28,24 +28,33 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import app.camuplus.data.Margin
 import app.camuplus.ui.theme.Camu
+import app.camuplus.ui.theme.LocalBatterySaver
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sign
 
 // ---------- Headers ----------
 
@@ -99,7 +108,7 @@ fun CamuButton(
             .clip(Capsule)
         val styled = when (kind) {
             ButtonKind.Primary -> base.background(p.ink)
-            ButtonKind.Danger -> base.background(p.bad.copy(alpha = 0.12f)).border(1.dp, p.bad.copy(alpha = 0.35f), Capsule)
+            ButtonKind.Danger -> base.background(p.danger)
             ButtonKind.Glass -> base.glass(Capsule)
         }
         Box(
@@ -108,7 +117,7 @@ fun CamuButton(
             },
             contentAlignment = Alignment.Center,
         ) {
-            val fg = when (kind) { ButtonKind.Primary -> p.canvas; ButtonKind.Danger -> p.bad; ButtonKind.Glass -> p.ink }
+            val fg = when (kind) { ButtonKind.Primary -> p.canvas; ButtonKind.Danger -> Color.White; ButtonKind.Glass -> p.ink }
             if (loading) CircularProgressIndicator(Modifier.size(22.dp), color = fg, strokeWidth = 2.dp)
             else Text(text, style = Camu.type.bodyStrong, color = fg)
         }
@@ -148,12 +157,13 @@ fun ToggleRow(title: String, explanation: String?, checked: Boolean, onChange: (
 }
 
 /**
- * Liquid-glass switch: a wide 62x28 track with a capsule thumb. While pressed the thumb swells
- * into a translucent lozenge that spills past the track, then springs back on release.
+ * Liquid-glass switch: a wide 62x28 track with a capsule knob. The thumb gets a restrained glass
+ * glint while pressed or moving, with a small velocity stretch before it settles back.
  */
 @Composable
 fun GlassSwitch(checked: Boolean, src: MutableInteractionSource) {
     val p = Camu.colors
+    val saver = LocalBatterySaver.current
     val trackWidth = 62.dp
     val trackHeight = 28.dp
     val thumbWidth = 38.dp
@@ -161,19 +171,23 @@ fun GlassSwitch(checked: Boolean, src: MutableInteractionSource) {
     val inset = 2.dp
     val pressed by src.collectIsPressedAsState()
     val track by animateColorAsState(if (checked) p.good else p.inkFaint, calm(), label = "track")
-    val x by animateDpAsState(
-        if (checked) trackWidth - thumbWidth - inset else inset,
-        spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
-        label = "knob",
-    )
-    // Low damping so the release overshoots slightly, like the knob settling back into shape.
-    val swell by animateFloatAsState(
-        if (pressed) 1f else 0f,
+    // 0 = off, 1 = on. An Animatable rather than animate*AsState so the velocity can drive the stretch.
+    val pos = remember { Animatable(if (checked) 1f else 0f) }
+    LaunchedEffect(checked) {
+        pos.animateTo(if (checked) 1f else 0f, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow))
+    }
+    // Low damping so the lens overshoots slightly as it settles back into the solid knob.
+    val lens by animateFloatAsState(
+        when {
+            pressed -> 1f
+            pos.isRunning -> 0.45f
+            else -> 0f
+        },
         spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
-        label = "knobSwell",
+        label = "knobLens",
     )
-    val glass = swell.coerceIn(0f, 1f)
-    // No clip on the track: the swollen thumb is meant to overshoot its edges.
+    val glass = if (saver) 0f else lens.coerceIn(0f, 1f)
+    // Keep the thumb just slightly proud of the track while pressed.
     Box(
         Modifier
             .width(trackWidth)
@@ -184,18 +198,48 @@ fun GlassSwitch(checked: Boolean, src: MutableInteractionSource) {
     ) {
         Box(
             Modifier
-                .offset(x = x)
+                .offset { IntOffset((inset.toPx() + pos.value * (trackWidth - thumbWidth - inset * 2).toPx()).roundToInt(), 0) }
                 .width(thumbWidth)
                 .height(thumbHeight)
+                // Squash & stretch: wider and flatter the faster it moves, pivoting on the trailing
+                // side so the stretch leads in the direction of travel.
                 .graphicsLayer {
-                    scaleX = 1f + 0.25f * swell
-                    scaleY = 1f + 0.15f * swell
-                    shadowElevation = (3f - 1.5f * glass).dp.toPx()
+                    val v = pos.velocity
+                    val s = (abs(v) / 7f).coerceIn(0f, 1f) * (1f - 0.5f * lens.coerceIn(0f, 1f))
+                    scaleX = 1f + 0.16f * s
+                    scaleY = 1f - 0.05f * s
+                    transformOrigin = TransformOrigin(0.5f - 0.5f * sign(v) * s, 0.5f)
+                }
+                .graphicsLayer {
+                    scaleX = 1f + 0.12f * lens
+                    scaleY = 1f + 0.16f * lens
+                    // The shadow would darken through a clear lens, so it fades with the glass.
+                    shadowElevation = (2.5f * (1f - glass)).dp.toPx()
                     shape = Capsule
                     clip = true
                 }
-                .background(Color.White.copy(alpha = 1f - 0.4f * glass))
-                .border(1.dp, Color.White.copy(alpha = 0.85f * glass), Capsule)
+                .background(Color.White.copy(alpha = 1f - 0.35f * glass))
+                .drawBehind {
+                    if (glass > 0f) {
+                        // Inner specular highlight, up and to the left like light from above.
+                        drawRect(
+                            Brush.radialGradient(
+                                listOf(Color.White.copy(alpha = 0.28f * glass), Color.Transparent),
+                                center = Offset(size.width * 0.32f, size.height * 0.22f),
+                                radius = size.width * 0.42f,
+                            )
+                        )
+                    }
+                }
+                .border(
+                    1.dp,
+                    Brush.linearGradient(
+                        0f to Color.White.copy(alpha = 0.7f * glass),
+                        0.55f to Color.Transparent,
+                        1f to Color.White.copy(alpha = 0.22f * glass),
+                    ),
+                    Capsule,
+                )
         )
     }
 }

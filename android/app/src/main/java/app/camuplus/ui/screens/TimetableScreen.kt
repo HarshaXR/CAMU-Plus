@@ -20,7 +20,18 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import app.camuplus.ui.components.ButtonKind
+import app.camuplus.ui.components.CamuButton
+import app.camuplus.ui.components.Gap
+import app.camuplus.ui.components.RootSheet
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -77,45 +88,95 @@ fun TimetableScreen(vm: AppViewModel) {
     var selected by remember { mutableStateOf(today.toString()) }
     val sel = LocalDate.parse(selected)
     val byDay = remember(snap.classes) { snap.classes.groupBy { it.date } }
+    var helpOpen by remember { mutableStateOf(false) }
+    var widgetFlyoutOpen by remember { mutableStateOf(false) }
 
-    TabScreen(vm) {
-        item("head") { ScreenHeader("Timetable", modifier = Modifier.padding(horizontal = 4.dp).enter(0)) }
-        item("days") {
-            DayStrip(days, sel, today, byDay.keys, Modifier.enter(1)) { selected = it.toString() }
-        }
-        item("list") {
-            var lastDay by remember { mutableStateOf(sel) }
-            val forward = sel >= lastDay
-            LaunchedEffect(sel) { lastDay = sel }
-            AnimatedContent(
-                targetState = sel,
-                transitionSpec = {
-                    val dir = if (forward) 1 else -1
-                    (slideInHorizontally(calm()) { it / 6 * dir } + fadeIn(tween(220)))
-                        .togetherWith(slideOutHorizontally(calm()) { -it / 6 * dir } + fadeOut(tween(120)))
-                },
-                modifier = Modifier.enter(2),
-                label = "day",
-            ) { day ->
-                val classes = byDay[day.toString()].orEmpty()
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        if (day == today) "Today" else fmtDayLong(day),
-                        style = Camu.type.heading, color = p.ink, modifier = Modifier.padding(start = 4.dp, top = 6.dp),
-                    )
-                    if (classes.isEmpty()) {
-                        GlassCard(Modifier.fillMaxWidth()) {
-                            Text(
-                                if (snap.syncedAt == 0L) "Pull down to sync your timetable."
-                                else if (day.dayOfWeek == DayOfWeek.SUNDAY || day.dayOfWeek == DayOfWeek.SATURDAY) "No classes. Enjoy the weekend."
-                                else "You're all caught up.",
-                                style = Camu.type.body, color = p.inkSoft,
-                            )
+    Box(Modifier.fillMaxSize()) {
+        TabScreen(vm) {
+            item("head") {
+                ScreenHeader(
+                    "Timetable",
+                    modifier = Modifier.padding(horizontal = 4.dp).enter(0),
+                    trailing = {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            WidgetAddButton(CamuWidget.Timetable) { widgetFlyoutOpen = true }
+                            HelpButton { helpOpen = true }
                         }
-                    } else classes.forEach { ClassCard(it, now) }
+                    },
+                )
+            }
+            item("days") {
+                DayStrip(days, sel, today, byDay.keys, Modifier.enter(1)) { selected = it.toString() }
+            }
+            item("list") {
+                var lastDay by remember { mutableStateOf(sel) }
+                val forward = sel >= lastDay
+                LaunchedEffect(sel) { lastDay = sel }
+                AnimatedContent(
+                    targetState = sel,
+                    transitionSpec = {
+                        val dir = if (forward) 1 else -1
+                        (slideInHorizontally(calm()) { it / 6 * dir } + fadeIn(tween(220)))
+                            .togetherWith(slideOutHorizontally(calm()) { -it / 6 * dir } + fadeOut(tween(120)))
+                    },
+                    modifier = Modifier.enter(2),
+                    label = "day",
+                ) { day ->
+                    val classes = byDay[day.toString()].orEmpty()
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            if (day == today) "Today" else fmtDayLong(day),
+                            style = Camu.type.heading, color = p.ink, modifier = Modifier.padding(start = 4.dp, top = 6.dp),
+                        )
+                        if (classes.isEmpty()) {
+                            GlassCard(Modifier.fillMaxWidth()) {
+                                Text(
+                                    if (snap.syncedAt == 0L) "Pull down to sync your timetable."
+                                    else if (day.dayOfWeek == DayOfWeek.SUNDAY || day.dayOfWeek == DayOfWeek.SATURDAY) "No classes. Enjoy the weekend."
+                                    else "You're all caught up.",
+                                    style = Camu.type.body, color = p.inkSoft,
+                                )
+                            }
+                        } else classes.forEach { ClassCard(it, now) }
+                    }
                 }
             }
         }
+        AddWidgetSheet(CamuWidget.Timetable, widgetFlyoutOpen) { widgetFlyoutOpen = false }
+        RootSheet(visible = helpOpen, onClose = { helpOpen = false }, heightFraction = null) {
+            Text("Can't see your Timetable?", style = Camu.type.title, color = p.ink, modifier = Modifier.sheetStagger(0))
+            Gap(10)
+            Text(
+                "Camu+ shows exactly what's published on myCamu. If a day or week is empty, your timetable most likely " +
+                    "hasn't been updated on the myCamu site yet. Once the college publishes it, it appears here automatically " +
+                    "on the next sync (pull down to refresh).",
+                style = Camu.type.body, color = p.inkSoft, modifier = Modifier.sheetStagger(1),
+            )
+            Gap(20)
+            CamuButton("Got it", { helpOpen = false }, Modifier.fillMaxWidth().sheetStagger(2), kind = ButtonKind.Glass)
+        }
+    }
+}
+
+@Composable
+private fun HelpButton(onClick: () -> Unit) {
+    val p = Camu.colors
+    val haptics = rememberHaptics()
+    val src = remember { MutableInteractionSource() }
+    Box(
+        Modifier
+            .size(30.dp)
+            .pressScale(src)
+            .clip(CircleShape)
+            .background(p.inkFaint)
+            .clickable(src, indication = null, role = Role.Button) { haptics.tick(); onClick() }
+            .semantics { contentDescription = "Can't see your timetable?" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("?", style = Camu.type.bodyStrong, color = p.ink)
     }
 }
 

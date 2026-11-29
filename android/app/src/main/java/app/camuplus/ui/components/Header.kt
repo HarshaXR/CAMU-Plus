@@ -21,6 +21,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -30,13 +31,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.camuplus.ui.theme.Camu
+import app.camuplus.ui.theme.DisplayHeavy
 
 val HeaderHeight: Dp = 50.dp
 private const val WORDMARK = "CAMU+"
@@ -55,13 +63,33 @@ class PullHolder {
 val LocalPull = compositionLocalOf { PullHolder() }
 
 /**
+ * Where the header's wordmark sits, in root coordinates, so the splash can fly its own wordmark
+ * onto it. [handoff] is set by the splash while its copy is in flight (the header hides its own).
+ */
+class WordmarkAnchor {
+    var bounds by mutableStateOf<Rect?>(null)
+    var handoff by mutableStateOf(false)
+}
+
+/** The wordmark's type. The splash uses the same style at a larger size so the handoff matches. */
+@Composable
+internal fun wordmarkStyle(size: TextUnit = 25.sp): TextStyle =
+    Camu.type.heading.copy(fontFamily = DisplayHeavy, fontSize = size, letterSpacing = 0.05.em, lineHeight = size * 1.08f)
+
+/**
  * The persistent CAMU+ wordmark. At rest it's fully inked. Pulling down drains the ink stroke by
  * stroke (right to left); while syncing it pulses; when the sync finishes it refills.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CamuHeader(pull: PullHolder, modifier: Modifier = Modifier) {
+fun CamuHeader(
+    pull: PullHolder,
+    modifier: Modifier = Modifier,
+    anchor: WordmarkAnchor? = null,
+    hideWordmark: Boolean = false,
+) {
     val p = Camu.colors
+    DisposableEffect(anchor) { onDispose { anchor?.bounds = null } }
     val frac = pull.state?.distanceFraction ?: 0f
     val refreshing = pull.refreshing
     val dragging = !refreshing && frac > 0.001f
@@ -89,7 +117,12 @@ fun CamuHeader(pull: PullHolder, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth().statusBarsPadding().height(HeaderHeight)) {
         // Wordmark centred across every page.
         Box(Modifier.fillMaxWidth().height(HeaderHeight), contentAlignment = Alignment.Center) {
-            Wordmark(fill, ink = p.ink, drained = p.inkFaint)
+            Wordmark(
+                fill, ink = p.ink, drained = p.inkFaint,
+                modifier = Modifier
+                    .onGloballyPositioned { anchor?.bounds = it.boundsInRoot() }
+                    .graphicsLayer { alpha = if (hideWordmark) 0f else 1f },
+            )
         }
         // Pull hint sits to the right so the centred wordmark never shifts.
         AnimatedVisibility(
@@ -111,9 +144,14 @@ fun CamuHeader(pull: PullHolder, modifier: Modifier = Modifier) {
 
 /** Two stacked wordmarks: a drained base, and an inked copy clipped to [fill] of the width. */
 @Composable
-private fun Wordmark(fill: Float, ink: androidx.compose.ui.graphics.Color, drained: androidx.compose.ui.graphics.Color) {
-    val style = Camu.type.heading.copy(fontSize = 25.sp, letterSpacing = 0.05.em, lineHeight = 27.sp)
-    Box {
+private fun Wordmark(
+    fill: Float,
+    ink: androidx.compose.ui.graphics.Color,
+    drained: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier,
+) {
+    val style = wordmarkStyle()
+    Box(modifier) {
         Text(WORDMARK, style = style, color = drained)
         Text(
             WORDMARK, style = style, color = ink,
