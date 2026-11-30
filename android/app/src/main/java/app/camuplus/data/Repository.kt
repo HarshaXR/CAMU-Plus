@@ -187,8 +187,9 @@ class Repository(val context: Context) {
             authed { p ->
                 coroutineScope {
                     val att = async { fetchAttendance(p) }
-                    val tt = async { fetchTimetable(p) }
-                    val lv = async { fetchLeaves(p) }
+                    // Timetable and leave trouble shouldn't fail the whole sync: keep the last saved copy instead.
+                    val tt = async { keepOnFailure(_snapshot.value.classes) { fetchTimetable(p) } }
+                    val lv = async { keepOnFailure(_snapshot.value.leaves) { fetchLeaves(p) } }
                     val photo = async { loadProfilePhoto(p) }
                     Snapshot(att.await(), tt.await(), lv.await(), System.currentTimeMillis())
                         .also { photo.await() }
@@ -202,6 +203,17 @@ class Repository(val context: Context) {
                 }
             }
         }
+    }
+
+    /** Runs [block]; on any failure except an expired session, returns [fallback] so one endpoint can't take sync down. */
+    private suspend fun <T> keepOnFailure(fallback: T, block: suspend () -> T): T = try {
+        block()
+    } catch (e: SessionExpired) {
+        throw e
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        fallback
     }
 
     private suspend fun fetchAttendance(p: Profile): Attendance {
@@ -237,9 +249,16 @@ class Repository(val context: Context) {
     }
 
     private suspend fun fetchWeek(p: Profile, monday: LocalDate): List<ClassPeriod> {
-        val d = api.post("/api/Timetable/get", api.progressionBody(p) {
-            put("start", monday.toString()); put("end", monday.plusDays(6).toString()); put("schdlTyp", "slctdSchdl")
-        }).outputData()
+        val d = try {
+            api.post("/api/Timetable/get", api.progressionBody(p) {
+                put("start", monday.toString()); put("end", monday.plusDays(6).toString()); put("schdlTyp", "slctdSchdl")
+            }).outputData()
+        } catch (e: CamuError) {
+            // Camu answers HTTP 500 "Timetable not finalised / No timetable found" for weeks it hasn't published yet.
+            if (e.body?.contains("No timetable found", ignoreCase = true) == true ||
+                e.body?.contains("not finalised", ignoreCase = true) == true) return emptyList()
+            throw e
+        }
         return d.arr().orEmpty().flatMap { it["Periods"].arr().orEmpty() }.mapNotNull { x ->
             val start = x["start"].str() ?: return@mapNotNull null
             val raw = x["SubNa"].str().orEmpty()
