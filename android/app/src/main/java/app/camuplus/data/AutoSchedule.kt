@@ -7,9 +7,9 @@ import java.time.LocalTime
 data class DaySchedule(val day: DayOfWeek, val enabled: Boolean, val out: LocalTime, val back: LocalTime)
 
 object AutoSchedule {
-    /** Thursday to Sunday, 6 AM to 9 PM: the routine Camu+ always used. */
+    /** Thursday to Sunday, 6 AM to 9 PM (Thursday from 12:30 PM, after outing opens). */
     val DEFAULT: List<DaySchedule> = DayOfWeek.entries.map {
-        DaySchedule(it, it >= DayOfWeek.THURSDAY, GatePass.OUT, GatePass.BACK)
+        DaySchedule(it, it >= DayOfWeek.THURSDAY, if (it == DayOfWeek.THURSDAY) GatePass.THURSDAY_OUT else GatePass.OUT, GatePass.BACK)
     }
 
     /** "1:1:360:1260;2:0:360:1260;…" (day:enabled:outMinutes:backMinutes). Unknown or bad input falls back to DEFAULT. */
@@ -25,6 +25,10 @@ object AutoSchedule {
                 DayOfWeek.of(d) to DaySchedule(DayOfWeek.of(d), e == 1, LocalTime.of(o / 60, o % 60), LocalTime.of(b / 60, b % 60))
             }
         }.getOrNull() ?: return DEFAULT
-        return DEFAULT.map { parsed[it.day] ?: it }
+        return DEFAULT.map { d ->
+            val s = parsed[d.day] ?: d
+            // Saved before Thursday's default moved: the old 6 AM can't be applied once outing opens at noon.
+            if (s.day == DayOfWeek.THURSDAY && s.out == GatePass.OUT) s.copy(out = GatePass.THURSDAY_OUT) else s
+        }
     }
 }

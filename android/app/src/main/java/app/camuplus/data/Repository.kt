@@ -177,8 +177,34 @@ class Repository(val context: Context) {
             put("id", passId); put("roll", "parent"); put("action", "Approve")
             put("PerId", stuId); put("loggedInId", parentId)
         }).outputData()
-        d["code"].str() in setOf("STATUS_UPDTD_SUCC", "DUPLICATE_STATUS")
+        val code = d["code"].str()
+        if (code == "STATUS_UPDTD_SUCC") approvedHere[passId] = System.currentTimeMillis()
+        code in setOf("STATUS_UPDTD_SUCC", "DUPLICATE_STATUS")
     }.getOrDefault(false)
+
+    /** Gate passes Camu+ approved itself this session, with the time; carried into the cache by [withApprovalTimes]. */
+    private val approvedHere = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private fun LeaveRecord.isApproved() = status == "Completed" || "Approved" in listOfNotNull(status, parentStatus)
+
+    /**
+     * Fills in approvedAt where Camu doesn't send one, best source first: the time Camu+ approved it,
+     * the time already worked out on an earlier sync, the first sync that saw it go from pending to
+     * approved, and finally Camu's last-change time.
+     */
+    private fun withApprovalTimes(fresh: List<LeaveRecord>, old: List<LeaveRecord>): List<LeaveRecord> {
+        val before = old.associateBy { it.id }
+        val now = System.currentTimeMillis()
+        return fresh.map { l ->
+            if (!l.isGatePass || !l.isApproved() || l.approvedAt != null) return@map l
+            val prev = before[l.id]
+            l.copy(
+                approvedAt = approvedHere[l.id]
+                    ?: prev?.approvedAt
+                    ?: if (prev != null && !prev.isApproved()) now else l.updatedAt,
+            )
+        }
+    }
 
     // ---------- Sync ----------
 
@@ -189,7 +215,8 @@ class Repository(val context: Context) {
                     val att = async { fetchAttendance(p) }
                     // Timetable and leave trouble shouldn't fail the whole sync: keep the last saved copy instead.
                     val tt = async { keepOnFailure(_snapshot.value.classes) { fetchTimetable(p) } }
-                    val lv = async { keepOnFailure(_snapshot.value.leaves) { fetchLeaves(p) } }
+                    val oldLeaves = _snapshot.value.leaves
+                    val lv = async { keepOnFailure(oldLeaves) { withApprovalTimes(fetchLeaves(p), oldLeaves) } }
                     val photo = async { loadProfilePhoto(p) }
                     Snapshot(att.await(), tt.await(), lv.await(), System.currentTimeMillis())
                         .also { photo.await() }
@@ -292,6 +319,13 @@ class Repository(val context: Context) {
                     passCode = l["passTyCode"].str(), passTypeId = l["passTy"].str(),
                     // Camu stores the campus wall-clock time marked as UTC, so read the digits as-is.
                     fromTime = fr.drop(11).take(5).ifBlank { null }, toTime = to.drop(11).take(5).ifBlank { null },
+                    checkedOut = !l["logs"].arr().isNullOrEmpty(),
+                    appliedAt = stampOf(l, "CrAt", "crAt", "createdAt", "crtdAt", "CrtdAt") ?: objectIdTime(l["_id"].str()),
+                    approvedAt = stampOf(
+                        l, "prntApAt", "wrdnApAt", "prntApDt", "prntApOn", "prntApTm", "prntApprvdAt", "stfApAt", "stfApDt", "stfApOn", "stfApTm",
+                        "apprvdAt", "apprvdOn", "ApprvdAt", "ApprvdOn", "approvedAt", "approvedOn", "ApAt", "apDt",
+                    ) ?: stampOf(l["prntApDtls"], "at", "dt", "date", "CrAt", "UpAt") ?: stampOf(l["stfApDtls"], "at", "dt", "date", "CrAt", "UpAt"),
+                    updatedAt = stampOf(l, "MoAt", "UpAt", "upAt", "updatedAt", "UpdtAt", "updtdAt", "MdAt", "mdfdAt"),
                 )
             } else LeaveRecord(
                 id = l["_id"].str().orEmpty(),
@@ -306,6 +340,17 @@ class Repository(val context: Context) {
             )
         }.sortedWith(compareByDescending<LeaveRecord> { it.from }.thenByDescending { it.fromTime })
     }
+
+    /** First of [keys] that holds a timestamp (ISO string or epoch millis). Camu's field names here aren't documented. */
+    private fun stampOf(l: kotlinx.serialization.json.JsonElement?, vararg keys: String): Long? = keys.firstNotNullOfOrNull { k ->
+        val v = l[k].str() ?: return@firstNotNullOfOrNull null
+        v.toLongOrNull() ?: runCatching { java.time.OffsetDateTime.parse(v).toInstant().toEpochMilli() }.getOrNull()
+            ?: runCatching { java.time.Instant.parse(v).toEpochMilli() }.getOrNull()
+    }
+
+    /** A Mongo ObjectId starts with its creation time in seconds, so it doubles as the applied time. */
+    private fun objectIdTime(id: String?): Long? =
+        id?.takeIf { it.length == 24 }?.take(8)?.toLongOrNull(16)?.times(1000)
 
     private fun gateStatus(code: String?) = when (code) {
         "SUB" -> "Submitted"; "APPRVD" -> "Approved"; "REJ" -> "Rejected"; "CNCL" -> "Cancelled"
@@ -334,6 +379,16 @@ class Repository(val context: Context) {
 
     // ---------- Leave actions ----------
 
+    /** Camu's own Cancel button on a gate pass (mycamu.co.in/v2): answers CNCL, or ALRDY_CHK once the gate has logged it. */
+    suspend fun cancelGatePass(leave: LeaveRecord): Result<Unit> = runCatching {
+        val code = authed { api.get("/api/gatepasses/cancelstatus/${leave.id}").outputData()["code"].str() }
+        when (code) {
+            "CNCL" -> refresh()
+            "ALRDY_CHK" -> throw CamuError("You've already checked out or in on this pass, so Camu won't cancel it.")
+            else -> throw CamuError("Camu didn't cancel it${code?.let { " ($it)" }.orEmpty()}.")
+        }
+    }
+
     suspend fun cancelLeave(leave: LeaveRecord): Result<Unit> = runCatching {
         authed { api.get("/api/Leave/changeStus/${leave.id}/${leave.refId}") }
         refresh()
@@ -346,10 +401,10 @@ class Repository(val context: Context) {
      */
     suspend fun applyWeekendGatePass(plan: List<GatePass.Day>, reason: String): Result<List<GatePass.DayResult>> = runCatching {
         val results = authed { p ->
-            val typeId = weekendPassTypeId() ?: throw CamuError(
-                "Couldn't find Camu's Week End Gate Pass type. Apply one pass on Camu once, then try again."
-            )
-            plan.map { day ->
+            // Since 3 Dec 2026 Camu looks the type up by its code (WEEK_END_PASS) and answers PASSTY_NOT_FOUND
+            // for the id it used to take, so send the code and fall back to the id only if the code is refused.
+            val typeIds = listOfNotNull(GatePass.TYPE_CODE, weekendPassTypeId()).distinct()
+            plan.map { day -> var outcome: GatePass.DayResult? = null; for (typeId in typeIds) {
                 val body = buildJsonObject {
                     put("PerTy", "Student"); put("PerId", p.stuId); put("PerNm", "${p.firstName} ${p.lastName}".trim())
                     put("InId", p.inId); put("HstleReq", "true")
@@ -359,8 +414,9 @@ class Repository(val context: Context) {
                     put("Attachments", kotlinx.serialization.json.JsonArray(emptyList()))
                     put("GateOutPass", true)
                     put("passTy", typeId)
+                    put("passTyCode", GatePass.TYPE_CODE)
                     put("loggedInId", p.loginId)
-                    put("frdt", GatePass.stamp(day.date, day.out))
+                    put("frdt", GatePass.stamp(day.date, GatePass.earliestOut(day.date, day.out)))
                     put("todt", GatePass.stamp(day.date, day.back))
                     put("rson", reason)
                     put("atcmnt", kotlinx.serialization.json.JsonArray(emptyList()))
@@ -371,10 +427,14 @@ class Repository(val context: Context) {
                     (d["code"].str() ?: if (d["_id"].str() != null) "ONLY_GATEPASS_CRTD" else null) to d["message"].str()
                 } catch (e: CamuError) {
                     val j = e.body?.let { runCatching { CamuJson.parseToJsonElement(it) }.getOrNull() }
-                    (j["error"]["errors"]["code"].str() ?: j["output"]["errors"]["code"].str()) to (j["output"]["errors"]["message"].str() ?: e.message)
+                    (j["error"]["errors"]["code"].str() ?: j["output"]["errors"]["code"].str()) to (
+                        j["output"]["errors"]["message"].str() ?: j["error"]["errors"]["message"].str() ?: j["error"]["message"].str()
+                            ?: j["message"].str() ?: e.body?.trim()?.take(160)?.takeIf { it.isNotBlank() }?.let { "${e.message}: $it" } ?: e.message
+                        )
                 }
-                GatePass.DayResult(day.date, GatePass.outcome(code, message))
-            }
+                outcome = GatePass.DayResult(day.date, GatePass.outcome(code, message))
+                if (code != "PASSTY_NOT_FOUND") break
+            }; outcome!! }
         }
         refresh()
 
@@ -403,7 +463,7 @@ class Repository(val context: Context) {
     suspend fun autoApplyIfDue() {
         if (!settings.prefs.value.autoApply || _profile.value == null) return
         val plan = GatePass.plan(_snapshot.value.leaves, settings.prefs.value.schedule).filter { it.state == GatePass.State.ToSend }
-        if (plan.isEmpty()) return
+        if (plan.isEmpty() || java.time.LocalDateTime.now().isBefore(GatePass.opensAt(plan.first().date))) return
         applyWeekendGatePass(plan, settings.prefs.value.gatePassReason.ifBlank { GatePass.DEFAULT_REASON })
     }
 

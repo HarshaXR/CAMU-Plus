@@ -118,6 +118,12 @@ class AppViewModel(val repo: Repository) : ViewModel() {
         }
     }
 
+    fun cancelGatePass(l: LeaveRecord) = viewModelScope.launch {
+        val r = repo.cancelGatePass(l)
+        _notice.value = if (r.isSuccess) Notice("Gate pass cancelled")
+        else Notice(r.exceptionOrNull()?.message ?: "Couldn't cancel that gate pass. Try again.", false)
+    }
+
     fun cancelLeave(l: LeaveRecord) = viewModelScope.launch {
         val r = repo.cancelLeave(l)
         _notice.value = if (r.isSuccess) Notice("Leave cancelled") else Notice("Couldn't cancel that leave. Try again.", false)
@@ -130,8 +136,10 @@ class AppViewModel(val repo: Repository) : ViewModel() {
     private val _gateSending = MutableStateFlow(false)
     val gateSending = _gateSending.asStateFlow()
 
-    fun applyGatePass() = viewModelScope.launch {
-        val days = GatePass.plan(snapshot.value.leaves, prefs.value.schedule).filter { it.state == GatePass.State.ToSend }
+    /** Sends this week's pending passes, or only [only]'s when given. */
+    fun applyGatePass(only: java.time.LocalDate? = null) = viewModelScope.launch {
+        val days = GatePass.plan(snapshot.value.leaves, prefs.value.schedule)
+            .filter { it.state == GatePass.State.ToSend && (only == null || it.date == only) }
         if (days.isEmpty()) { _notice.value = Notice("Leaves already applied for this week"); return@launch }
         _gateSending.value = true
         val r = repo.applyWeekendGatePass(days, prefs.value.gatePassReason.ifBlank { GatePass.DEFAULT_REASON })

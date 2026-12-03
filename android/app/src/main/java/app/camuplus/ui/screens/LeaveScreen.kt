@@ -67,6 +67,26 @@ import app.camuplus.ui.components.rememberHaptics
 import app.camuplus.ui.theme.Camu
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.Canvas
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import app.camuplus.ui.components.SheetScope
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.key
+import kotlinx.coroutines.delay
+import java.time.DayOfWeek
+import java.time.Duration
+import java.time.LocalDateTime
 import java.time.LocalDate
 import java.time.format.TextStyle
 import java.util.Locale
@@ -155,6 +175,11 @@ private fun GatePassCard(vm: AppViewModel, modifier: Modifier) {
     val now = rememberNow()
     val plan = remember(snap.leaves, prefs.schedule, now) { GatePass.plan(snap.leaves, prefs.schedule, now) }
     val toSend = plan.count { it.state == GatePass.State.ToSend }
+    val opensAt = remember(plan) { plan.firstOrNull()?.date?.let(GatePass::opensAt) }
+    val clock = rememberClockUntil(opensAt)
+    val closed = opensAt != null && clock.isBefore(opensAt)
+    val left = if (closed) Duration.between(clock, opensAt) else Duration.ZERO
+    val counting = closed && left <= Duration.ofHours(12)
 
     val scope = rememberCoroutineScope()
     val haptics = rememberHaptics()
@@ -162,7 +187,11 @@ private fun GatePassCard(vm: AppViewModel, modifier: Modifier) {
     var job by remember { mutableStateOf<Job?>(null) }
     var armed by remember { mutableStateOf(false) }
     val src = remember { MutableInteractionSource() }
-    val enabled = toSend > 0 && !sending
+    val enabled = toSend > 0 && !sending && !closed
+    var openDate by remember { mutableStateOf<LocalDate?>(null) }
+    // Keeps the last day on screen while the sheet slides away.
+    var shownDate by remember { mutableStateOf<LocalDate?>(null) }
+    val shownDay = plan.firstOrNull { it.date == shownDate }
 
     GlassCard(modifier.fillMaxWidth(), padding = 22.dp) {
         Column {
@@ -174,11 +203,8 @@ private fun GatePassCard(vm: AppViewModel, modifier: Modifier) {
                     style = Camu.type.caption, color = p.inkSoft, modifier = Modifier.padding(top = 10.dp),
                 )
             } else {
-                Column(Modifier.padding(top = 16.dp).clip(InnerShape).background(p.inkFaint.copy(alpha = p.inkFaint.alpha * 0.5f))) {
-                    plan.forEachIndexed { i, d ->
-                        DayRow(d, results[d.date])
-                        if (i < plan.lastIndex) Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp).height(1.dp).background(p.inkFaint))
-                    }
+                Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    plan.forEach { d -> DayRow(d, results[d.date], showStatus = !closed) { openDate = d.date; shownDate = d.date } }
                 }
             }
 
@@ -210,7 +236,11 @@ private fun GatePassCard(vm: AppViewModel, modifier: Modifier) {
                 contentAlignment = Alignment.Center,
             ) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(fill.value).align(Alignment.CenterStart).background(p.good))
-                if (sending) CircularProgressIndicator(Modifier.padding(4.dp).width(22.dp).height(22.dp), color = p.canvas, strokeWidth = 2.dp)
+                if (closed) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (counting) "Leave opens in " else "Leave opens on Thursday", style = Camu.type.bodyStrong, color = p.canvas)
+                    if (counting) Countdown(left, p.canvas)
+                }
+                else if (sending) CircularProgressIndicator(Modifier.padding(4.dp).width(22.dp).height(22.dp), color = p.canvas, strokeWidth = 2.dp)
                 else Text(
                     when {
                         armed -> "Sending in a moment… tap to stop"
@@ -222,6 +252,9 @@ private fun GatePassCard(vm: AppViewModel, modifier: Modifier) {
                 )
             }
         }
+    }
+    RootSheet(visible = openDate != null && shownDay != null, onClose = { openDate = null }, heightFraction = 0.9f) {
+        if (shownDay != null) GatePassDetails(shownDay, sending, closed, onCancel = { vm.cancelGatePass(it) }) { vm.applyGatePass(shownDay.date) }
     }
 }
 
@@ -318,7 +351,7 @@ private fun HistoryRow(count: Int, onOpen: () -> Unit, modifier: Modifier) {
 }
 
 @Composable
-private fun DayRow(d: GatePass.Day, result: GatePass.Outcome?) {
+private fun DayRow(d: GatePass.Day, result: GatePass.Outcome?, showStatus: Boolean, onOpen: () -> Unit) {
     val p = Camu.colors
     val (label, color) = when {
         result is GatePass.Outcome.Sent -> "Sent" to p.good
@@ -329,7 +362,17 @@ private fun DayRow(d: GatePass.Day, result: GatePass.Outcome?) {
         else -> "Will send" to p.ink
     }
     val tint by animateColorAsState(color, calm(), label = "dayState")
-    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+    val src = remember { MutableInteractionSource() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .pressScale(src, 0.98f)
+            .clip(InnerShape)
+            .background(p.inkFaint.copy(alpha = p.inkFaint.alpha * 0.5f))
+            .clickable(src, indication = null, role = Role.Button, onClick = onOpen)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -345,8 +388,10 @@ private fun DayRow(d: GatePass.Day, result: GatePass.Outcome?) {
             }
             Text("${fmtTime(d.out)} to ${fmtTime(d.back)}", style = Camu.type.caption, color = p.inkSoft)
         }
-        RowGap(10)
-        StatusChip(label, tint)
+        if (showStatus) {
+            RowGap(10)
+            StatusChip(label, tint)
+        }
     }
 }
 
@@ -409,3 +454,181 @@ internal fun LeaveCard(l: LeaveRecord, modifier: Modifier, onCancel: (() -> Unit
     }
 }
 
+private val stampFmt = DateTimeFormatter.ofPattern("d MMM, h:mm a", Locale.ENGLISH)
+private fun fmtStamp(millis: Long) = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(stampFmt)
+
+/** The "About this Gatepass" sheet: times, then applied → approved progress, or a button to apply. */
+@Composable
+private fun SheetScope.GatePassDetails(
+    d: GatePass.Day, sending: Boolean, closed: Boolean, onCancel: (LeaveRecord) -> Unit, onApply: () -> Unit,
+) {
+    val p = Camu.colors
+    val leave = d.leave
+    val day = "${d.date.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)} ${fmtDayShort(d.date)}"
+    Text("About this Gatepass", style = Camu.type.title, color = p.ink, modifier = Modifier.sheetStagger(0))
+    Gap(18)
+    Column(Modifier.sheetStagger(1).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(
+            "From:" to "$day, ${leave?.fromTime?.let(::fmtTime) ?: fmtTime(d.out)}",
+            "To:" to "$day, ${leave?.toTime?.let(::fmtTime) ?: fmtTime(d.back)}",
+        ).forEach { (k, v) ->
+            Row {
+                Text(k, style = Camu.type.body, color = p.inkSoft, modifier = Modifier.width(56.dp))
+                Text(v, style = Camu.type.bodyStrong, color = p.ink)
+            }
+        }
+    }
+    Gap(28)
+    Box(Modifier.sheetStagger(2).fillMaxWidth()) {
+        if (leave == null) {
+            if (d.state == GatePass.State.Over) {
+                Text("This day is over, so it can't be applied any more.", style = Camu.type.caption, color = p.inkSoft)
+            } else {
+                CamuButton(
+                    when { closed -> "Leave opens on Thursday"; sending -> "Applying…"; else -> "Apply outing for this day" },
+                    { if (!sending) onApply() }, Modifier.fillMaxWidth(), enabled = !closed,
+                )
+            }
+        } else {
+            val statuses = listOfNotNull(leave.status, leave.parentStatus)
+            val approved = "Approved" in statuses || leave.status == "Completed"
+            val rejected = !approved && "Rejected" in statuses
+            ApprovalTimeline(
+                appliedAt = leave.appliedAt,
+                approved = approved,
+                approvedAt = leave.approvedAt,
+                pendingLabel = if (rejected) "Rejected" else "Approval pending",
+                pendingColor = if (rejected) p.bad else p.inkSoft,
+            )
+        }
+    }
+    if (leave != null && leave.canCancelGatePass()) {
+        var confirm by remember(leave.id) { mutableStateOf(false) }
+        Gap(28)
+        Column(Modifier.sheetStagger(3).fillMaxWidth()) {
+            AnimatedVisibility(!confirm, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                CamuButton("Cancel this gate pass", { confirm = true }, Modifier.fillMaxWidth(), kind = ButtonKind.Glass)
+            }
+            AnimatedVisibility(confirm, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                Column {
+                    Text("Camu will mark it cancelled. You can apply for this day again afterwards.", style = Camu.type.caption, color = p.inkSoft)
+                    Row(Modifier.padding(top = 10.dp)) {
+                        CamuButton("Keep it", { confirm = false }, Modifier.weight(1f), kind = ButtonKind.Glass)
+                        RowGap(10)
+                        CamuButton("Cancel pass", { confirm = false; onCancel(leave) }, Modifier.weight(1f), kind = ButtonKind.Danger)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Same rule as Camu's own Cancel button: still live, and the gate hasn't logged it yet. */
+internal fun LeaveRecord.canCancelGatePass() =
+    isGatePass && !checkedOut && status !in setOf("Cancelled", "Expired", "Rejected", "Completed")
+
+@Composable
+private fun ApprovalTimeline(appliedAt: Long?, approved: Boolean, approvedAt: Long?, pendingLabel: String, pendingColor: Color) {
+    val p = Camu.colors
+    val first = remember { Animatable(0f) }
+    val line = remember { Animatable(0f) }
+    val second = remember { Animatable(0f) }
+    LaunchedEffect(approved) {
+        first.animateTo(1f, tween(450))
+        if (approved) {
+            line.animateTo(1f, tween(500, easing = LinearEasing))
+            second.animateTo(1f, tween(450))
+        }
+    }
+    val green = p.good
+    val grey = p.inkFaint
+    val white = p.canvas
+    Column(Modifier.fillMaxWidth()) {
+        Canvas(Modifier.fillMaxWidth().height(32.dp)) {
+            val r = size.height / 2
+            val cy = r
+            val leftX = r
+            val rightX = size.width - r
+            if (approved) {
+                val start = leftX + r
+                val end = rightX - r
+                drawLine(green, Offset(start, cy), Offset(start + (end - start) * line.value, cy), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round)
+                drawCheck(Offset(rightX, cy), r, second.value, green, white)
+            } else {
+                drawCircle(grey, r - 1.5.dp.toPx(), Offset(rightX, cy), style = Stroke(2.dp.toPx()))
+            }
+            drawCheck(Offset(leftX, cy), r, first.value, green, white)
+        }
+        Gap(10)
+        Row(Modifier.fillMaxWidth()) {
+            Column(Modifier.weight(1f)) {
+                Text("Applied on", style = Camu.type.bodyStrong, color = p.ink)
+                Text(appliedAt?.let(::fmtStamp) ?: "Date not available", style = Camu.type.caption, color = p.inkSoft)
+            }
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                if (approved) {
+                    Text("Approved on", style = Camu.type.bodyStrong, color = p.ink)
+                    Text(approvedAt?.let(::fmtStamp) ?: "Date not available", style = Camu.type.caption, color = p.inkSoft)
+                } else {
+                    Text(pendingLabel, style = Camu.type.caption, color = pendingColor)
+                }
+            }
+        }
+    }
+}
+
+/** A filled circle that grows in over the first half of [t], then a checkmark drawn stroke by stroke. */
+private fun DrawScope.drawCheck(c: Offset, r: Float, t: Float, fill: Color, mark: Color) {
+    if (t <= 0f) return
+    drawCircle(fill, r * (t * 2f).coerceAtMost(1f), c)
+    val k = ((t - 0.5f) * 2f).coerceIn(0f, 1f)
+    if (k <= 0f) return
+    val a = Offset(c.x - r * 0.42f, c.y + r * 0.02f)
+    val b = Offset(c.x - r * 0.1f, c.y + r * 0.34f)
+    val e = Offset(c.x + r * 0.45f, c.y - r * 0.3f)
+    val l1 = (b - a).getDistance(); val l2 = (e - b).getDistance()
+    val drawn = (l1 + l2) * k
+    val stroke = r * 0.2f
+    if (drawn <= l1) {
+        drawLine(mark, a, a + (b - a) * (drawn / l1), stroke, StrokeCap.Round)
+    } else {
+        drawLine(mark, a, b, stroke, StrokeCap.Round)
+        drawLine(mark, b, b + (e - b) * ((drawn - l1) / l2), stroke, StrokeCap.Round)
+    }
+}
+
+/** The current time, ticking every second in the last 12 hours before [until] and every 30 s before that; stops once it passes. */
+@Composable
+private fun rememberClockUntil(until: LocalDateTime?): LocalDateTime {
+    var now by remember { mutableStateOf(LocalDateTime.now()) }
+    LaunchedEffect(until) {
+        while (true) {
+            now = LocalDateTime.now()
+            if (until == null || !now.isBefore(until)) break
+            val left = Duration.between(now, until)
+            delay(if (left <= Duration.ofHours(12).plusSeconds(30)) 1000L - System.currentTimeMillis() % 1000 else 30_000L)
+        }
+    }
+    return now
+}
+
+/** HH:MM:SS where each digit rolls up as it changes. */
+@Composable
+private fun Countdown(left: Duration, color: Color) {
+    val secs = (left.seconds + if (left.nano > 0) 1 else 0).coerceAtLeast(0)
+    val text = "%02d:%02d:%02d".format(secs / 3600, secs % 3600 / 60, secs % 60)
+    val style = Camu.type.bodyStrong.copy(fontFeatureSettings = "tnum")
+    Row {
+        text.forEachIndexed { i, ch ->
+            key(i) {
+                AnimatedContent(
+                    targetState = ch,
+                    transitionSpec = {
+                        (slideInVertically { it } + fadeIn()) togetherWith (slideOutVertically { -it } + fadeOut()) using SizeTransform(clip = true)
+                    },
+                    label = "countdownDigit",
+                ) { c -> Text(c.toString(), style = style, color = color) }
+            }
+        }
+    }
+}

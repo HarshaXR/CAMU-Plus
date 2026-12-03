@@ -106,7 +106,11 @@ fun LeaveHistoryPage(vm: AppViewModel, onBack: () -> Unit) {
                             LeaveCard(
                                 l,
                                 Modifier.animateItem().enter(start + i),
-                                onCancel = if (!l.isGatePass && l.status == "Submitted") ({ vm.cancelLeave(l) }) else null,
+                                onCancel = when {
+                                    l.isGatePass && l.canCancelGatePass() -> ({ vm.cancelGatePass(l) })
+                                    !l.isGatePass && l.status == "Submitted" -> ({ vm.cancelLeave(l) })
+                                    else -> null
+                                },
                             )
                         }
                         index += g.leaves.size

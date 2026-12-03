@@ -122,6 +122,10 @@ data class LeaveRecord(
     val toTime: String? = null,
     val parentStatus: String? = null, // gate passes: Submitted / Approved / Rejected / ...
     val wardenStatus: String? = null,
+    val appliedAt: Long? = null,    // epoch millis
+    val approvedAt: Long? = null,
+    val updatedAt: Long? = null,
+    val checkedOut: Boolean = false, // gate passes: the gate has logged it, so Camu won't cancel it    // Camu's last-change time; a rough stand-in for approvedAt
 )
 
 @Serializable

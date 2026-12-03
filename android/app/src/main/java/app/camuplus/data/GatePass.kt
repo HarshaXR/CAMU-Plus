@@ -16,6 +16,16 @@ object GatePass {
     const val DEFAULT_REASON = "Outing"
     val OUT: LocalTime = LocalTime.of(6, 0)
     val BACK: LocalTime = LocalTime.of(21, 0)
+    /** Outing opens at noon Thursday, so a 6 AM Thursday pass would be in the past; Thursday's default is just after. */
+    val THURSDAY_OUT: LocalTime = LocalTime.of(12, 30)
+
+    /** When Camu starts taking outing passes for the week containing [day]: Thursday 12 PM. */
+    fun opensAt(day: java.time.LocalDate): java.time.LocalDateTime =
+        day.with(java.time.DayOfWeek.MONDAY).plusDays(3).atTime(12, 0)
+
+    /** The next opening at or after [now]. */
+    fun nextOpening(now: java.time.LocalDateTime = java.time.LocalDateTime.now()): java.time.LocalDateTime =
+        opensAt(now.toLocalDate()).let { if (it.isBefore(now)) it.plusWeeks(1) else it }
 
     /** [leave] is the Camu record covering this day when [state] is [State.AlreadyApplied]. */
     data class Day(val date: LocalDate, val out: LocalTime, val back: LocalTime, val state: State, val leave: LeaveRecord? = null)
@@ -79,6 +89,15 @@ object GatePass {
     }
 
     /** Camu stores the campus wall-clock time labelled as UTC: "2026-12-03T06:00:00Z" means 6 AM on campus. */
+    /** Camu refuses a pass that starts in the past: for today, start no earlier than the next quarter hour, 10+ minutes away. */
+    fun earliestOut(date: LocalDate, out: LocalTime, now: java.time.LocalDateTime = java.time.LocalDateTime.now()): LocalTime {
+        if (date != now.toLocalDate()) return out
+        val soon = now.toLocalTime().plusMinutes(10)
+        if (out >= soon || soon < now.toLocalTime()) return out   // second check: past 23:50, leave it to Camu
+        val q = soon.withSecond(0).withNano(0).let { t -> t.plusMinutes(((15 - t.minute % 15) % 15).toLong()) }
+        return if (q < soon.withSecond(0)) out else q
+    }
+
     fun stamp(date: LocalDate, time: LocalTime) = "${date}T%02d:%02d:00Z".format(time.hour, time.minute)
 
     /** Camu's reply codes, in plain words. */
@@ -93,6 +112,7 @@ object GatePass {
         "LV_NEEDED" -> Outcome.Failed("Camu wants a regular leave for this day too")
         "LEAVE_MISSING_ON_WORKING_DAY" -> Outcome.Failed("It's a working day, so Camu wants a leave first")
         "CONFIG_DAYS_CROSSED" -> Outcome.Failed("Too far ahead for Camu's limits")
+        "PASSTY_NOT_FOUND" -> Outcome.Failed("Camu didn't recognise the Week End Gate Pass type")
         null -> if (message.isNullOrBlank()) Outcome.Failed("No answer from Camu") else Outcome.Failed(message)
         else -> Outcome.Failed(message ?: code)
     }
