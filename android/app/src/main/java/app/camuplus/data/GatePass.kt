@@ -16,12 +16,12 @@ object GatePass {
     const val DEFAULT_REASON = "Outing"
     val OUT: LocalTime = LocalTime.of(6, 0)
     val BACK: LocalTime = LocalTime.of(21, 0)
-    /** Outing opens at noon Thursday, so a 6 AM Thursday pass would be in the past; Thursday's default is just after. */
-    val THURSDAY_OUT: LocalTime = LocalTime.of(12, 30)
+    /** Outing opens at 10 AM Thursday, so a 6 AM Thursday pass would be in the past; Thursday's default is just after. */
+    val THURSDAY_OUT: LocalTime = LocalTime.of(10, 15)
 
-    /** When Camu starts taking outing passes for the week containing [day]: Thursday 12 PM. */
+    /** When Camu starts taking outing passes for the week containing [day]: Thursday 10 AM. */
     fun opensAt(day: java.time.LocalDate): java.time.LocalDateTime =
-        day.with(java.time.DayOfWeek.MONDAY).plusDays(3).atTime(12, 0)
+        day.with(java.time.DayOfWeek.MONDAY).plusDays(3).atTime(10, 0)
 
     /** The next opening at or after [now]. */
     fun nextOpening(now: java.time.LocalDateTime = java.time.LocalDateTime.now()): java.time.LocalDateTime =

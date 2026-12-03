@@ -192,7 +192,7 @@ private fun SheetScope.AdvancedAutoLeaveSheet(vm: AppViewModel) {
                         vm.updatePrefs { it.copy(schedule = AutoSchedule.DEFAULT) }
                     }
                     .padding(horizontal = 14.dp, vertical = 8.dp)
-                    .semantics { contentDescription = "Reset to default, Thursday to Sunday, 6 AM to 9 PM, Thursday from 12:30 PM" },
+                    .semantics { contentDescription = "Reset to default, Thursday to Sunday, 6 AM to 9 PM, Thursday from 10:15 AM" },
             )
         }
     }

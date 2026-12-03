@@ -29,7 +29,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
         private const val NAME = "camu-sync"
         private const val OPENING = "camu-outing-opens"
 
-        /** One extra run right when outing opens (Thursday 12 PM), so auto-apply doesn't wait for the 3-hourly sync. */
+        /** One extra run right when outing opens (Thursday 10 AM), so auto-apply doesn't wait for the 3-hourly sync. */
         fun scheduleOpening(context: Context) {
             val delay = java.time.Duration.between(java.time.LocalDateTime.now(), GatePass.nextOpening()).toMillis().coerceAtLeast(0)
             val req = OneTimeWorkRequestBuilder<SyncWorker>()

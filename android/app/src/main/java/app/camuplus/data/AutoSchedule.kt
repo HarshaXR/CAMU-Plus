@@ -7,7 +7,7 @@ import java.time.LocalTime
 data class DaySchedule(val day: DayOfWeek, val enabled: Boolean, val out: LocalTime, val back: LocalTime)
 
 object AutoSchedule {
-    /** Thursday to Sunday, 6 AM to 9 PM (Thursday from 12:30 PM, after outing opens). */
+    /** Thursday to Sunday, 6 AM to 9 PM (Thursday from 10:15 AM, after outing opens). */
     val DEFAULT: List<DaySchedule> = DayOfWeek.entries.map {
         DaySchedule(it, it >= DayOfWeek.THURSDAY, if (it == DayOfWeek.THURSDAY) GatePass.THURSDAY_OUT else GatePass.OUT, GatePass.BACK)
     }
@@ -27,8 +27,8 @@ object AutoSchedule {
         }.getOrNull() ?: return DEFAULT
         return DEFAULT.map { d ->
             val s = parsed[d.day] ?: d
-            // Saved before Thursday's default moved: the old 6 AM can't be applied once outing opens at noon.
-            if (s.day == DayOfWeek.THURSDAY && s.out == GatePass.OUT) s.copy(out = GatePass.THURSDAY_OUT) else s
+            // Saved under an earlier Thursday default (6 AM, then 12:30 PM): move it to the current one.
+            if (s.day == DayOfWeek.THURSDAY && (s.out == GatePass.OUT || s.out == java.time.LocalTime.of(12, 30))) s.copy(out = GatePass.THURSDAY_OUT) else s
         }
     }
 }
