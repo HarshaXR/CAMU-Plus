@@ -6,6 +6,9 @@ import app.camuplus.data.AppUpdate
 import app.camuplus.data.GatePass
 import app.camuplus.data.LeaveRecord
 import app.camuplus.data.LoginResult
+import app.camuplus.data.OvalMenu
+import app.camuplus.data.OvalSource
+import app.camuplus.data.OvalStatus
 import app.camuplus.data.Prefs
 import app.camuplus.data.Repository
 import app.camuplus.data.SessionExpired
@@ -48,6 +51,31 @@ class AppViewModel(val repo: Repository) : ViewModel() {
         if (prefs.value.updateChecks && System.currentTimeMillis() - lastUpdateCheck > 6 * 3600_000L) {
             lastUpdateCheck = System.currentTimeMillis()
             viewModelScope.launch { UpdateChecker.check()?.let { _update.value = it } }
+        }
+        refreshOval()
+    }
+
+    private val _oval = MutableStateFlow(OvalSource.load(repo.context))
+    val oval: StateFlow<OvalMenu?> = _oval.asStateFlow()
+
+    private val _ovalStatus = MutableStateFlow(OvalStatus.Idle)
+    val ovalStatus: StateFlow<OvalStatus> = _ovalStatus.asStateFlow()
+
+    fun refreshOval() {
+        if (_ovalStatus.value == OvalStatus.Loading) return
+        _ovalStatus.value = OvalStatus.Loading
+        viewModelScope.launch {
+            try {
+                val menu = OvalSource.fetch()
+                _oval.value = menu
+                OvalSource.save(repo.context, menu)
+                _ovalStatus.value = OvalStatus.Idle
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _ovalStatus.value = OvalStatus.Idle
+                throw e
+            } catch (e: Exception) {
+                _ovalStatus.value = OvalStatus.Failed   // keep the cached menu
+            }
         }
     }
 
@@ -156,10 +184,10 @@ class AppViewModel(val repo: Repository) : ViewModel() {
         val okLabel = ok.joinToString(", ") { it.date.format(fmt) }
         val allApproved = ok.isNotEmpty() && ok.all { it.approved }
         _notice.value = when {
-            bad.isEmpty() && allApproved -> Notice("Gate passes sent and approved for $okLabel")
-            bad.isEmpty() -> Notice("Gate passes sent for $okLabel")
+            bad.isEmpty() && allApproved -> Notice("Gate passes applied and approved for $okLabel")
+            bad.isEmpty() -> Notice("Gate passes applied for $okLabel")
             ok.isEmpty() -> Notice("No gate passes went through. ${(bad.first().outcome as GatePass.Outcome.Failed).why}.", false)
-            else -> Notice("Sent $okLabel. ${bad.joinToString(", ") { it.date.format(fmt) }} didn't go through.", false)
+            else -> Notice("Applied $okLabel. ${bad.joinToString(", ") { it.date.format(fmt) }} didn't go through.", false)
         }
     }
 

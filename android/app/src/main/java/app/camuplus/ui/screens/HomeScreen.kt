@@ -7,7 +7,17 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -137,6 +147,7 @@ fun HomeScreen(vm: AppViewModel, go: (Tab) -> Unit) {
     val haptics = rememberHaptics()
     // Plain remember: leaving the tab drops edit mode.
     var editing by remember { mutableStateOf(false) }
+    var ovalOpen by remember { mutableStateOf(false) }
     val drag = remember { SectionDrag() }
     val order = remember {
         mutableStateListOf(*(prefs.homeOrder.filter { it != "update" || update != null }.toTypedArray()))
@@ -201,22 +212,13 @@ fun HomeScreen(vm: AppViewModel, go: (Tab) -> Unit) {
                         }
                     }
                     "attendance" -> AttendanceHero(snap.attendance, Modifier.enter(2)) { go(Tab.Attendance) }
-                    "next" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        SectionTitle("Up next", Modifier.enter(3))
-                        val next = nextClasses(snap.classes, now)
-                        if (next.isEmpty()) {
-                            GlassCard(Modifier.fillMaxWidth().enter(4)) {
-                                Text(
-                                    if (snap.syncedAt == 0L) "Your timetable shows up after the first sync."
-                                    else "You're all caught up.",
-                                    style = Camu.type.body, color = p.inkSoft,
-                                )
-                            }
-                        } else next.forEachIndexed { i, c -> ClassCard(c, now, Modifier.enter(4 + i)) }
+                    "next" -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        UpNextTile(nextClasses(snap.classes, now), now, snap.syncedAt != 0L, Modifier.weight(1f).aspectRatio(1f).enter(3))
+                        OvalTile(Modifier.weight(1f).aspectRatio(1f).enter(4)) { haptics.tick(); ovalOpen = true }
                     }
-                    "leave" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        SectionTitle("Leave", Modifier.enter(6))
-                        LeaveSummary(snap.leaves, prefs.schedule, Modifier.enter(7)) { go(Tab.Leave) }
+                    "library" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SectionTitle("Library Pass", Modifier.enter(6))
+                        LibraryPass(vm, Modifier.enter(7))
                     }
                     "tips" -> TipsCard()
                 }
@@ -246,6 +248,7 @@ fun HomeScreen(vm: AppViewModel, go: (Tab) -> Unit) {
             }
         }
     }
+    OvalSheet(vm, visible = ovalOpen, onClose = { ovalOpen = false })
 }
 
 /** Drag state shared by the Home sections while reordering. */
@@ -423,7 +426,7 @@ private fun sectionTitle(id: String): String = when (id) {
     "update" -> "Update available"
     "attendance" -> "Attendance"
     "next" -> "Up next"
-    "leave" -> "Leave"
+    "library" -> "Library Pass"
     "tips" -> "Tips"
     else -> id
 }
@@ -518,6 +521,82 @@ private fun TipsCard() {
 fun nextClasses(all: List<ClassPeriod>, now: LocalDateTime): List<ClassPeriod> =
     all.filter { (it.endAt() ?: return@filter false) > now }.take(2)
 
+/** Home square: the next two classes, clipped to fit. */
+@Composable
+private fun UpNextTile(next: List<ClassPeriod>, now: LocalDateTime, synced: Boolean, modifier: Modifier) {
+    val p = Camu.colors
+    GlassCard(modifier, padding = 16.dp) {
+        Column(Modifier.fillMaxSize().clipToBounds()) {
+            Text("Up next", style = Camu.type.bodyStrong, color = p.ink)
+            if (next.isEmpty()) {
+                Text(
+                    if (synced) "You're all caught up." else "Your timetable shows up after the first sync.",
+                    style = Camu.type.caption, color = p.inkSoft, modifier = Modifier.padding(top = 6.dp),
+                )
+            } else Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                next.forEach { c ->
+                    val start = c.startAt(); val end = c.endAt()
+                    val live = start != null && end != null && now >= start && now < end
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(fmtTime(c.start), style = Camu.type.caption, color = p.inkSoft)
+                            if (live) StatusChip("Now", p.good)
+                        }
+                        Text(c.subject, style = Camu.type.bodyStrong, color = p.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Home square that opens today's Oval menu. */
+@Composable
+private fun OvalTile(modifier: Modifier, open: () -> Unit) {
+    val p = Camu.colors
+    val src = remember { MutableInteractionSource() }
+    GlassCard(
+        modifier
+            .pressScale(src, 0.985f)
+            .clickable(src, indication = null, role = Role.Button, onClickLabel = "View today's menu", onClick = open)
+            .semantics(mergeDescendants = true) { contentDescription = "Oval menu" },
+        padding = 16.dp,
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Text("Oval", style = Camu.type.bodyStrong, color = p.ink)
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                PlateArt(p.inkSoft, Modifier.size(68.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("View Menu", style = Camu.type.label, color = p.ink, modifier = Modifier.weight(1f))
+                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = p.ink, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+/** Plate with fork and spoon, line-drawn on a 72-unit grid like the PWA's SVG. */
+@Composable
+private fun PlateArt(color: Color, modifier: Modifier) {
+    Canvas(modifier) {
+        val u = size.minDimension / 72f
+        fun pt(x: Float, y: Float) = Offset(x * u, y * u)
+        val stroke = Stroke(width = 2.2f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawCircle(color, radius = 18f * u, center = pt(36f, 36f), style = stroke)
+        drawCircle(color.copy(alpha = color.alpha * 0.55f), radius = 12f * u, center = pt(36f, 36f), style = stroke)
+        val fork = Path().apply {
+            moveTo(8f * u, 16f * u); lineTo(8f * u, 26f * u)
+            quadraticTo(8f * u, 30f * u, 12f * u, 30f * u)
+            quadraticTo(16f * u, 30f * u, 16f * u, 26f * u); lineTo(16f * u, 16f * u)
+            moveTo(12f * u, 16f * u); lineTo(12f * u, 26f * u)
+            moveTo(12f * u, 30f * u); lineTo(12f * u, 58f * u)
+        }
+        drawPath(fork, color, style = stroke)
+        drawOval(color, topLeft = pt(55.5f, 16f), size = Size(9f * u, 14f * u), style = stroke)
+        drawLine(color, pt(60f, 30f), pt(60f, 58f), strokeWidth = stroke.width, cap = StrokeCap.Round)
+    }
+}
+
 @Composable
 private fun AttendanceHero(a: Attendance?, modifier: Modifier, open: () -> Unit) {
     val p = Camu.colors
@@ -581,42 +660,6 @@ fun ClassCard(c: ClassPeriod, now: LocalDateTime, modifier: Modifier = Modifier)
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun LeaveSummary(leaves: List<LeaveRecord>, schedule: List<DaySchedule>, modifier: Modifier, open: () -> Unit) {
-    val p = Camu.colors
-    val today = LocalDate.now()
-    val upcoming = leaves.filter { it.status !in setOf("Cancelled", "Rejected", "Expired", "Completed") && (date(it.to) ?: today.minusDays(1)) >= today }
-        .minWithOrNull(compareBy({ it.from }, { it.fromTime }))
-    GlassCard(modifier.fillMaxWidth()) {
-        Column {
-            if (upcoming != null) {
-                val from = date(upcoming.from); val to = date(upcoming.to)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(upcoming.type, style = Camu.type.heading, color = p.ink)
-                        Text(
-                            if (from == to || to == null) listOfNotNull(from?.let(::fmtDayShort), upcoming.fromTime?.let { t -> "${fmtTime(t)} to ${upcoming.toTime?.let(::fmtTime).orEmpty()}" }).joinToString(", ")
-                            else "${from?.let(::fmtDayShort)} to ${fmtDayShort(to)}",
-                            style = Camu.type.body, color = p.inkSoft,
-                        )
-                    }
-                    LeaveStatusChip(upcoming.status)
-                }
-                if (upcoming.reason.isNotBlank()) Text(upcoming.reason, style = Camu.type.caption, color = p.inkSoft, modifier = Modifier.padding(top = 6.dp))
-            } else {
-                Text("No leave coming up", style = Camu.type.heading, color = p.ink)
-                val w = GatePass.week(schedule)
-                if (w.isNotEmpty()) Text(
-                    if (w.size == 1) "A gate pass for ${fmtDayShort(w.first())} is one tap away."
-                    else "Gate passes for ${fmtDayShort(w.first())} to ${fmtDayShort(w.last())} are one tap away.",
-                    style = Camu.type.body, color = p.inkSoft, modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-            CamuButton("Open Leave", open, Modifier.padding(top = 14.dp), kind = ButtonKind.Glass)
         }
     }
 }

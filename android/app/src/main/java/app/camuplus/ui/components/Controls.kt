@@ -304,6 +304,8 @@ fun GlassField(
     modifier: Modifier = Modifier,
     password: Boolean = false,
     keyboard: KeyboardType = KeyboardType.Text,
+    placeholder: String? = null,
+    capitalize: Boolean = false,
 ) {
     val p = Camu.colors
     Column(modifier) {
@@ -313,8 +315,18 @@ fun GlassField(
             textStyle = Camu.type.body.copy(color = p.ink),
             cursorBrush = SolidColor(p.ink),
             visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
-            keyboardOptions = KeyboardOptions(keyboardType = if (password) KeyboardType.Password else keyboard),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = if (password) KeyboardType.Password else keyboard,
+                capitalization = if (capitalize) androidx.compose.ui.text.input.KeyboardCapitalization.Characters else androidx.compose.ui.text.input.KeyboardCapitalization.None,
+                autoCorrectEnabled = !capitalize,
+            ),
             modifier = Modifier.fillMaxWidth().glass(InnerShape).padding(horizontal = 16.dp, vertical = 15.dp),
+            decorationBox = { inner ->
+                Box {
+                    if (value.isEmpty() && placeholder != null) Text(placeholder, style = Camu.type.body, color = p.inkSoft)
+                    inner()
+                }
+            },
         )
     }
 }

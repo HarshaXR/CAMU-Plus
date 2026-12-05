@@ -354,10 +354,10 @@ private fun HistoryRow(count: Int, onOpen: () -> Unit, modifier: Modifier) {
 private fun DayRow(d: GatePass.Day, result: GatePass.Outcome?, showStatus: Boolean, onOpen: () -> Unit) {
     val p = Camu.colors
     val (label, color) = when {
-        result is GatePass.Outcome.Sent -> "Sent" to p.good
-        result is GatePass.Outcome.AlreadyHad -> "Already on Camu" to p.good
         result is GatePass.Outcome.Failed -> result.why to p.bad
+        // Camu's record wins over the send result, so an auto-approved pass reads Approved, not Applied.
         d.state == GatePass.State.AlreadyApplied -> approvalLabel(d.leave)
+        result is GatePass.Outcome.Sent || result is GatePass.Outcome.AlreadyHad -> "Applied" to p.warn
         d.state == GatePass.State.Over -> "Over" to p.inkSoft
         else -> "Will send" to p.ink
     }
@@ -406,7 +406,7 @@ private fun approvalLabel(leave: LeaveRecord?): Pair<String, Color> {
         leave?.status == "Expired" -> "Expired" to p.inkSoft
         "Rejected" in statuses -> "Rejected" to p.bad
         "Approved" in statuses -> "Approved" to p.good
-        else -> "Awaiting approval" to p.warn
+        else -> "Applied" to p.warn
     }
 }
 

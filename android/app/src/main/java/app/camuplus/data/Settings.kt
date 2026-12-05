@@ -24,18 +24,19 @@ data class Prefs(
     val reviewPromptLastShownAt: Long = 0L,
 )
 
-val HOME_SECTIONS = listOf("update", "attendance", "next", "leave", "tips")
+val HOME_SECTIONS = listOf("update", "attendance", "next", "library", "tips")
 
 /** Drops unknown or repeated ids and appends any missing ones in default order. */
 fun normalizeHomeOrder(ids: List<String>): List<String> {
-    val known = ids.map { it.trim() }.filter { it in HOME_SECTIONS }.distinct()
+    // The Leave widget was replaced by the Library Pass, so it takes over Leave's place.
+    val known = ids.map { it.trim().let { id -> if (id == "leave") "library" else id } }.filter { it in HOME_SECTIONS }.distinct()
     return known + HOME_SECTIONS.filterNot { it in known }
 }
 
 class Settings(context: Context) {
     private val sp = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     init {
-        sp.edit().remove("keepSignedIn").remove("pureBlack").apply()
+        sp.edit().remove("keepSignedIn").remove("pureBlack").remove("libraryRoll").apply()
     }
 
     private val _prefs = MutableStateFlow(read())
