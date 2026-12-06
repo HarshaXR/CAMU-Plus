@@ -22,7 +22,7 @@ data class Prefs(
     val reviewSettingsVisits: Int = 0,
     val reviewPromptDismissed: Boolean = false,
     val reviewPromptLastShownAt: Long = 0L,
-    val greetingName: String = "",
+    val displayName: String = "",
 )
 
 val HOME_SECTIONS = listOf("update", "attendance", "next", "library", "tips")
@@ -58,7 +58,7 @@ class Settings(context: Context) {
         reviewSettingsVisits = sp.getInt("reviewSettingsVisits", 0),
         reviewPromptDismissed = sp.getBoolean("reviewPromptDismissed", false),
         reviewPromptLastShownAt = sp.getLong("reviewPromptLastShownAt", 0L),
-        greetingName = sp.getString("greetingName", null).orEmpty(),
+        displayName = sp.getString("displayName", null).orEmpty(),
     )
 
     fun update(transform: (Prefs) -> Prefs) {
@@ -78,7 +78,7 @@ class Settings(context: Context) {
             .putInt("reviewSettingsVisits", p.reviewSettingsVisits)
             .putBoolean("reviewPromptDismissed", p.reviewPromptDismissed)
             .putLong("reviewPromptLastShownAt", p.reviewPromptLastShownAt)
-            .putString("greetingName", p.greetingName)
+            .putString("displayName", p.displayName)
             .apply()
         _prefs.value = p
     }

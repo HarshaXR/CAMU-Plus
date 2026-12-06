@@ -43,7 +43,7 @@ fun greeting(t: LocalTime) = when (t.hour) {
     else -> "Good evening"
 }
 
-/** The words of the full name, in order and without repeats, for the greeting name picker. */
+/** The words of the full name, in order and without repeats, for the display name picker. */
 fun nameWords(profile: Profile?): List<String> =
     "${profile?.firstName.orEmpty()} ${profile?.lastName.orEmpty()}".split(Regex("\\s+")).filter { it.isNotBlank() }.distinct()
 
@@ -51,7 +51,7 @@ fun nameWords(profile: Profile?): List<String> =
  * The name the Home greeting uses. Blank [chosen] keeps the default: the last name, because some
  * students' given name is stored in Camu's last-name field.
  */
-fun greetingName(profile: Profile?, chosen: String): String =
+fun displayName(profile: Profile?, chosen: String): String =
     chosen.trim().ifBlank { null } ?: profile?.lastName?.ifBlank { null } ?: profile?.firstName ?: ""
 
 fun ago(millis: Long, now: Long = System.currentTimeMillis()): String {

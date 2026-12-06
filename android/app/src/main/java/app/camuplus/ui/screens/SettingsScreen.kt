@@ -159,7 +159,7 @@ fun SettingsScreen(vm: AppViewModel) {
     var checkResult by remember { mutableStateOf<String?>(null) }
     var showPrivacy by remember { mutableStateOf(false) }
     var showFeedback by remember { mutableStateOf(false) }
-    var showGreetingName by remember { mutableStateOf(false) }
+    var showDisplayName by remember { mutableStateOf(false) }
     var showReviewPrompt by rememberSaveable { mutableStateOf(false) }
     var settingsVisitCounted by rememberSaveable { mutableStateOf(false) }
     var aboutOpen by rememberSaveable { mutableStateOf(false) }
@@ -227,7 +227,7 @@ fun SettingsScreen(vm: AppViewModel) {
                     ToggleRow("Automatically check for updates", null,
                         prefs.updateChecks, { v -> vm.updatePrefs { it.copy(updateChecks = v) } })
                     Divider()
-                    GreetingNameRow(prefs.greetingName.ifBlank { "Default" }) { showGreetingName = true }
+                    DisplayNameRow(prefs.displayName.ifBlank { "Default" }) { showDisplayName = true }
                 }
             }
         }
@@ -376,12 +376,12 @@ fun SettingsScreen(vm: AppViewModel) {
 
       PrivacySheet(showPrivacy) { showPrivacy = false }
       FeedbackSheet(visible = showFeedback, onClose = { showFeedback = false })
-      GreetingNameSheet(
-          visible = showGreetingName,
+      DisplayNameSheet(
+          visible = showDisplayName,
           words = nameWords(profile),
-          saved = prefs.greetingName,
-          onChange = { v -> vm.updatePrefs { it.copy(greetingName = v.trim()) } },
-          onClose = { showGreetingName = false },
+          saved = prefs.displayName,
+          onChange = { v -> vm.updatePrefs { it.copy(displayName = v.trim()) } },
+          onClose = { showDisplayName = false },
       )
       ReviewPromptFlyout(
           visible = showReviewPrompt,
@@ -786,7 +786,7 @@ private fun FeedbackRow(modifier: Modifier = Modifier, onOpen: () -> Unit) {
 }
 
 @Composable
-private fun GreetingNameRow(value: String, onOpen: () -> Unit) {
+private fun DisplayNameRow(value: String, onOpen: () -> Unit) {
     val p = Camu.colors
     val haptics = rememberHaptics()
     val src = remember { MutableInteractionSource() }
@@ -799,7 +799,7 @@ private fun GreetingNameRow(value: String, onOpen: () -> Unit) {
             .padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Greeting name", style = Camu.type.bodyStrong, color = p.ink, modifier = Modifier.weight(1f))
+        Text("Display name", style = Camu.type.bodyStrong, color = p.ink, modifier = Modifier.weight(1f))
         // A filled pill marks the value as something you can tap to change, without needing an arrow.
         Text(
             value, style = Camu.type.body, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -815,7 +815,7 @@ private fun GreetingNameRow(value: String, onOpen: () -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun GreetingNameSheet(
+private fun DisplayNameSheet(
     visible: Boolean,
     words: List<String>,
     saved: String,
@@ -827,7 +827,7 @@ private fun GreetingNameSheet(
     // Typed text is kept here so trailing spaces survive while typing; only the trimmed value is saved.
     var custom by remember(visible) { mutableStateOf(if (saved in words) "" else saved) }
     RootSheet(visible = visible, onClose = onClose) {
-        Text("Greeting name", style = Camu.type.title, color = p.ink, modifier = Modifier.sheetStagger(0))
+        Text("Display name", style = Camu.type.title, color = p.ink, modifier = Modifier.sheetStagger(0))
         Gap(8)
         Text(
             "Pick the name Home greets you with, or type your own.",
@@ -839,9 +839,9 @@ private fun GreetingNameSheet(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            GreetingChip("Default", saved.isBlank()) { haptics.tick(); custom = ""; onChange("") }
+            DisplayNameChip("Default", saved.isBlank()) { haptics.tick(); custom = ""; onChange("") }
             words.forEach { w ->
-                GreetingChip(w, saved == w) { haptics.tick(); custom = ""; onChange(w) }
+                DisplayNameChip(w, saved == w) { haptics.tick(); custom = ""; onChange(w) }
             }
         }
         Gap(18)
@@ -857,12 +857,12 @@ private fun GreetingNameSheet(
 }
 
 @Composable
-private fun GreetingChip(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun DisplayNameChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val p = Camu.colors
     val src = remember { MutableInteractionSource() }
-    val fill by animateColorAsState(if (selected) p.ink else p.canvas.copy(alpha = 0f), calm(), label = "greetFill")
-    val text by animateColorAsState(if (selected) p.canvas else p.ink, calm(), label = "greetText")
-    val edge by animateColorAsState(if (selected) p.ink else p.inkFaint, calm(), label = "greetEdge")
+    val fill by animateColorAsState(if (selected) p.ink else p.canvas.copy(alpha = 0f), calm(), label = "nameFill")
+    val text by animateColorAsState(if (selected) p.canvas else p.ink, calm(), label = "nameText")
+    val edge by animateColorAsState(if (selected) p.ink else p.inkFaint, calm(), label = "nameEdge")
     Text(
         label,
         style = Camu.type.bodyStrong,

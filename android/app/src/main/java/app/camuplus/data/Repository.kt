@@ -110,8 +110,8 @@ class Repository(val context: Context) {
             p.photoId?.let { photoCacheFile(it).delete() }
         }
         profileFile.delete(); cacheFile.delete()
-        // The greeting name belongs to this account; the next one shouldn't inherit it.
-        settings.update { it.copy(greetingName = "") }
+        // The display name belongs to this account; the next one shouldn't inherit it.
+        settings.update { it.copy(displayName = "") }
         _profile.value = null; _snapshot.value = Snapshot()
         _profilePhoto.value = ProfilePhotoState.Unavailable
     }
