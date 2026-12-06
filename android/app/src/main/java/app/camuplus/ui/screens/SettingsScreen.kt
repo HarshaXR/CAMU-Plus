@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -799,10 +800,15 @@ private fun GreetingNameRow(value: String, onOpen: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("Greeting name", style = Camu.type.bodyStrong, color = p.ink, modifier = Modifier.weight(1f))
-        Text(value, style = Camu.type.body, color = p.inkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-        Icon(
-            Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null,
-            tint = p.inkSoft, modifier = Modifier.size(24.dp),
+        // A filled pill marks the value as something you can tap to change, without needing an arrow.
+        Text(
+            value, style = Camu.type.body, color = p.ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .padding(start = 12.dp)
+                .widthIn(max = 160.dp)
+                .clip(Capsule)
+                .background(p.inkFaint)
+                .padding(horizontal = 14.dp, vertical = 6.dp),
         )
     }
 }
