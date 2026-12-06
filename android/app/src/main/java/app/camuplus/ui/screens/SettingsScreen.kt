@@ -26,7 +26,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -80,6 +84,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
@@ -109,6 +114,7 @@ import app.camuplus.ui.components.Capsule
 import app.camuplus.ui.components.Gap
 import app.camuplus.ui.components.GitHubIcon
 import app.camuplus.ui.components.GlassCard
+import app.camuplus.ui.components.GlassField
 import app.camuplus.ui.components.InnerShape
 import app.camuplus.ui.components.RootSheet
 import app.camuplus.ui.components.ScreenHeader
@@ -152,6 +158,7 @@ fun SettingsScreen(vm: AppViewModel) {
     var checkResult by remember { mutableStateOf<String?>(null) }
     var showPrivacy by remember { mutableStateOf(false) }
     var showFeedback by remember { mutableStateOf(false) }
+    var showGreetingName by remember { mutableStateOf(false) }
     var showReviewPrompt by rememberSaveable { mutableStateOf(false) }
     var settingsVisitCounted by rememberSaveable { mutableStateOf(false) }
     var aboutOpen by rememberSaveable { mutableStateOf(false) }
@@ -218,6 +225,8 @@ fun SettingsScreen(vm: AppViewModel) {
                     Divider()
                     ToggleRow("Automatically check for updates", null,
                         prefs.updateChecks, { v -> vm.updatePrefs { it.copy(updateChecks = v) } })
+                    Divider()
+                    GreetingNameRow(prefs.greetingName.ifBlank { "Default" }) { showGreetingName = true }
                 }
             }
         }
@@ -366,6 +375,13 @@ fun SettingsScreen(vm: AppViewModel) {
 
       PrivacySheet(showPrivacy) { showPrivacy = false }
       FeedbackSheet(visible = showFeedback, onClose = { showFeedback = false })
+      GreetingNameSheet(
+          visible = showGreetingName,
+          words = nameWords(profile),
+          saved = prefs.greetingName,
+          onChange = { v -> vm.updatePrefs { it.copy(greetingName = v.trim()) } },
+          onClose = { showGreetingName = false },
+      )
       ReviewPromptFlyout(
           visible = showReviewPrompt,
           onClose = { showReviewPrompt = false },
@@ -766,6 +782,96 @@ private fun FeedbackRow(modifier: Modifier = Modifier, onOpen: () -> Unit) {
             )
         }
     }
+}
+
+@Composable
+private fun GreetingNameRow(value: String, onOpen: () -> Unit) {
+    val p = Camu.colors
+    val haptics = rememberHaptics()
+    val src = remember { MutableInteractionSource() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .pressScale(src, 0.99f)
+            .clip(InnerShape)
+            .clickable(src, indication = null, role = Role.Button) { haptics.tick(); onOpen() }
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Greeting name", style = Camu.type.bodyStrong, color = p.ink, modifier = Modifier.weight(1f))
+        Text(value, style = Camu.type.body, color = p.inkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null,
+            tint = p.inkSoft, modifier = Modifier.size(24.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GreetingNameSheet(
+    visible: Boolean,
+    words: List<String>,
+    saved: String,
+    onChange: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    val p = Camu.colors
+    val haptics = rememberHaptics()
+    // Typed text is kept here so trailing spaces survive while typing; only the trimmed value is saved.
+    var custom by remember(visible) { mutableStateOf(if (saved in words) "" else saved) }
+    RootSheet(visible = visible, onClose = onClose) {
+        Text("Greeting name", style = Camu.type.title, color = p.ink, modifier = Modifier.sheetStagger(0))
+        Gap(8)
+        Text(
+            "Pick the name Home greets you with, or type your own.",
+            style = Camu.type.caption, color = p.inkSoft, modifier = Modifier.sheetStagger(1),
+        )
+        Gap(20)
+        FlowRow(
+            Modifier.sheetStagger(2).fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            GreetingChip("Default", saved.isBlank()) { haptics.tick(); custom = ""; onChange("") }
+            words.forEach { w ->
+                GreetingChip(w, saved == w) { haptics.tick(); custom = ""; onChange(w) }
+            }
+        }
+        Gap(18)
+        GlassField(
+            custom, { custom = it; onChange(it) }, "Custom name",
+            Modifier.sheetStagger(3), placeholder = "Type a name",
+        )
+        Gap(26)
+        CamuButton("Done", onClose, Modifier.sheetStagger(4).fillMaxWidth())
+        // The app draws edge to edge, so the keyboard doesn't push the sheet up by itself.
+        Spacer(Modifier.imePadding())
+    }
+}
+
+@Composable
+private fun GreetingChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val p = Camu.colors
+    val src = remember { MutableInteractionSource() }
+    val fill by animateColorAsState(if (selected) p.ink else p.canvas.copy(alpha = 0f), calm(), label = "greetFill")
+    val text by animateColorAsState(if (selected) p.canvas else p.ink, calm(), label = "greetText")
+    val edge by animateColorAsState(if (selected) p.ink else p.inkFaint, calm(), label = "greetEdge")
+    Text(
+        label,
+        style = Camu.type.bodyStrong,
+        color = text,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .pressScale(src)
+            .clip(Capsule)
+            .background(fill)
+            .border(1.dp, edge, Capsule)
+            .clickable(src, indication = null, role = Role.RadioButton, onClick = onClick)
+            .semantics { this.selected = selected }
+            .padding(horizontal = 16.dp, vertical = 9.dp),
+    )
 }
 
 @Composable

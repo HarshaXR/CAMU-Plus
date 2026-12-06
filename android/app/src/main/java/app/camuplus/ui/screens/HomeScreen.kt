@@ -166,7 +166,7 @@ fun HomeScreen(vm: AppViewModel, go: (Tab) -> Unit) {
             Column(Modifier.padding(top = 8.dp, start = 4.dp, end = 4.dp).enter(0)) {
                 Text(fmtDayLong(now.toLocalDate()), style = Camu.type.label, color = p.inkSoft)
                 Text(
-                    "${greeting(now.toLocalTime())}, ${profile?.lastName?.ifBlank { null } ?: profile?.firstName ?: ""}",
+                    "${greeting(now.toLocalTime())}, ${greetingName(profile, prefs.greetingName)}",
                     style = Camu.type.title, color = p.ink,
                 )
                 Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
