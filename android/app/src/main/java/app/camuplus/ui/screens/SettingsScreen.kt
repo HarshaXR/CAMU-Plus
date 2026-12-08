@@ -18,6 +18,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -37,6 +41,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -58,6 +63,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
@@ -97,6 +106,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.camuplus.BuildConfig
+import app.camuplus.data.AppColor
 import app.camuplus.data.ProfilePhotoState
 import app.camuplus.data.ProfileStat
 import app.camuplus.data.ThemeChoice
@@ -110,6 +120,7 @@ import app.camuplus.ui.components.Gap
 import app.camuplus.ui.components.GitHubIcon
 import app.camuplus.ui.components.GlassCard
 import app.camuplus.ui.components.InnerShape
+import app.camuplus.ui.components.ProBadge
 import app.camuplus.ui.components.RootSheet
 import app.camuplus.ui.components.ScreenHeader
 import app.camuplus.ui.components.SectionTitle
@@ -123,6 +134,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 
 private const val REVIEW_FIRST_SETTINGS_VISIT = 6
 private const val REVIEW_EVERY_SETTINGS_VISITS = 25
@@ -145,6 +159,7 @@ fun SettingsScreen(vm: AppViewModel) {
     val prefs by vm.prefs.collectAsStateWithLifecycle()
     val update by vm.update.collectAsStateWithLifecycle()
     val parentEmail by vm.parentEmail.collectAsStateWithLifecycle()
+    val donator by vm.isDonator.collectAsStateWithLifecycle()
     val openAutoApprove = LocalOpenAutoApprove.current
     val uri = LocalUriHandler.current
     val scope = rememberCoroutineScope()
@@ -152,6 +167,7 @@ fun SettingsScreen(vm: AppViewModel) {
     var checkResult by remember { mutableStateOf<String?>(null) }
     var showPrivacy by remember { mutableStateOf(false) }
     var showFeedback by remember { mutableStateOf(false) }
+    var showNamePicker by remember { mutableStateOf(false) }
     var showReviewPrompt by rememberSaveable { mutableStateOf(false) }
     var settingsVisitCounted by rememberSaveable { mutableStateOf(false) }
     var aboutOpen by rememberSaveable { mutableStateOf(false) }
@@ -218,6 +234,8 @@ fun SettingsScreen(vm: AppViewModel) {
                     Divider()
                     ToggleRow("Automatically check for updates", null,
                         prefs.updateChecks, { v -> vm.updatePrefs { it.copy(updateChecks = v) } })
+                    Divider()
+                    DisplayNameRow(displayName(profile, prefs.displayName)) { showNamePicker = true }
                 }
             }
         }
@@ -226,10 +244,23 @@ fun SettingsScreen(vm: AppViewModel) {
         item("theme") {
             GlassCard(Modifier.fillMaxWidth().enter(4), padding = 16.dp) {
                 Column {
-                    // Battery saver forces dark, so the picker is shown but can't be used.
-                    val pickerAlpha by animateFloatAsState(if (prefs.batterySaver) 0.4f else 1f, calm(), label = "pickerAlpha")
-                    ThemePicker(prefs.theme, enabled = !prefs.batterySaver, modifier = Modifier.alpha(pickerAlpha)) { v ->
+                    // Battery saver and app colors force dark, so the picker is shown but can't be used.
+                    val colorOn = p.appColor != null
+                    val themeLocked = prefs.batterySaver || colorOn
+                    val pickerAlpha by animateFloatAsState(if (themeLocked) 0.4f else 1f, calm(), label = "pickerAlpha")
+                    ThemePicker(prefs.theme, enabled = !themeLocked, modifier = Modifier.alpha(pickerAlpha)) { v ->
                         vm.updatePrefs { it.copy(theme = v) }
+                    }
+                    if (colorOn) {
+                        Text(
+                            "Light and Dark are off while an app color is on.",
+                            style = Camu.type.caption, color = p.inkSoft, textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                        )
+                    }
+                    Divider(Modifier.padding(top = 14.dp, bottom = 14.dp))
+                    AppColors(prefs.appColor, donator, enabled = donator && !prefs.batterySaver) { v ->
+                        vm.updatePrefs { it.copy(appColor = v) }
                     }
                     Divider(Modifier.padding(top = 14.dp, bottom = 4.dp))
                     ToggleRow(
@@ -359,6 +390,7 @@ fun SettingsScreen(vm: AppViewModel) {
             }
         }
 
+        item("pro") { ProRow(donator, Modifier.enter(8)) }
         item("coffee") { CoffeeRow(Modifier.enter(8)) }
         item("feedback") { FeedbackRow(Modifier.enter(8)) { showFeedback = true } }
         item("about") { About(Modifier.enter(8)) { showPrivacy = true } }
@@ -366,6 +398,7 @@ fun SettingsScreen(vm: AppViewModel) {
 
       PrivacySheet(showPrivacy) { showPrivacy = false }
       FeedbackSheet(visible = showFeedback, onClose = { showFeedback = false })
+      DisplayNameSheet(vm, visible = showNamePicker, onClose = { showNamePicker = false })
       ReviewPromptFlyout(
           visible = showReviewPrompt,
           onClose = { showReviewPrompt = false },
@@ -635,6 +668,179 @@ private fun ThemePicker(
     }
 }
 
+private class AppColorSwatch(val color: AppColor, val name: String, val canvas: Color)
+
+// Canvas per app color; matches the PWA's APP_COLORS.
+private val AppColorSwatches = listOf(
+    AppColorSwatch(AppColor.Red, "Red", Color(0xFF2A0B0E)),
+    AppColorSwatch(AppColor.Blue, "Blue", Color(0xFF0A1630)),
+    AppColorSwatch(AppColor.Green, "Green", Color(0xFF0B2117)),
+    AppColorSwatch(AppColor.Purple, "Purple", Color(0xFF1C0F33)),
+    AppColorSwatch(AppColor.Vice, "Vice City", Color(0xFF1A0A2E)),
+)
+
+private val SwatchShape = RoundedCornerShape(14.dp)
+private const val SwatchGap = 8
+private const val SwatchBasis = 88
+
+@Composable
+private fun AppColors(selected: AppColor?, donator: Boolean, enabled: Boolean, onPick: (AppColor?) -> Unit) {
+    val p = Camu.colors
+    val openPro = LocalOpenPro.current
+    val haptics = rememberHaptics()
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("App colors", style = Camu.type.bodyStrong, color = p.ink)
+            ProBadge()
+        }
+        Text(
+            if (donator) {
+                buildAnnotatedString { append("Locks Camu+ to one color and turns off Light and Dark.") }
+            } else {
+                buildAnnotatedString {
+                    append("Part of CAMU+ Pro. ")
+                    withLink(
+                        LinkAnnotation.Clickable(
+                            "get-pro",
+                            TextLinkStyles(SpanStyle(color = p.ink, textDecoration = TextDecoration.Underline)),
+                        ) { haptics.tick(); openPro() }
+                    ) {
+                        append("Get CAMU+ Pro")
+                    }
+                }
+            },
+            style = Camu.type.caption, color = p.inkSoft,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        val rowAlpha by animateFloatAsState(if (enabled) 1f else 0.4f, calm(), label = "appColorsAlpha")
+        // Padding leaves room for the selected swatch's outer ring inside the scroll clip; the
+        // widened layout cancels it horizontally so the swatches still line up with the card text.
+        BoxWithConstraints(
+            Modifier
+                .layout { measurable, constraints ->
+                    val extra = 8.dp.roundToPx()
+                    val placeable = measurable.measure(
+                        constraints.copy(minWidth = constraints.minWidth + extra, maxWidth = constraints.maxWidth + extra),
+                    )
+                    layout(placeable.width - extra, placeable.height) { placeable.place(-extra / 2, 0) }
+                }
+                .alpha(rowAlpha),
+        ) {
+            // CSS flex: 1 0 88px — 88 dp each, growing to share any spare width, never shrinking.
+            val inner = maxWidth - 8.dp
+            val count = AppColorSwatches.size + 1
+            val basis = maxOf(SwatchBasis.dp, (inner - (SwatchGap * (count - 1)).dp) / count)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .selectableGroup()
+                    .padding(start = 4.dp, end = 4.dp, top = 12.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(SwatchGap.dp),
+            ) {
+                AppColorSwatchTile(null, selected == null, enabled, basis) { onPick(null) }
+                AppColorSwatches.forEach { c ->
+                    AppColorSwatchTile(c, selected == c.color, enabled, basis) { onPick(c.color) }
+                }
+            }
+        }
+    }
+}
+
+// The PWA's Vice fill: linear-gradient(160deg, #1A0A2E 20%, #E8308C 62%, #FF8A3C 100%).
+private val ViceStops = arrayOf(
+    0.20f to Color(0xFF1A0A2E),
+    0.62f to Color(0xFFE8308C),
+    1.00f to Color(0xFFFF8A3C),
+)
+
+@Composable
+private fun AppColorSwatchTile(
+    swatch: AppColorSwatch?,
+    active: Boolean,
+    enabled: Boolean,
+    minWidth: androidx.compose.ui.unit.Dp,
+    onPick: () -> Unit,
+) {
+    val p = Camu.colors
+    val haptics = rememberHaptics()
+    val src = remember { MutableInteractionSource() }
+    val ring by animateFloatAsState(if (active) 1f else 0f, calm(), label = "swatchRing")
+    val name = swatch?.name ?: "Off"
+    val onSwatch = Color.White.copy(alpha = 0.95f)
+    Box(
+        Modifier
+            .then(if (enabled) Modifier.pressScale(src, 0.94f) else Modifier)
+            .widthIn(min = minWidth)
+            .height(52.dp)
+            // Selected ring: a 2 dp canvas gap, then a 2 dp ink ring, like the PWA's box-shadows.
+            .drawBehind {
+                if (ring > 0f) {
+                    val r = 14.dp.toPx()
+                    val outer = 4.dp.toPx() * ring
+                    val gap = 2.dp.toPx() * ring
+                    drawRoundRect(
+                        p.ink, Offset(-outer, -outer), Size(size.width + outer * 2, size.height + outer * 2),
+                        CornerRadius(r + outer),
+                    )
+                    drawRoundRect(
+                        p.canvas, Offset(-gap, -gap), Size(size.width + gap * 2, size.height + gap * 2),
+                        CornerRadius(r + gap),
+                    )
+                }
+            }
+            .clip(SwatchShape)
+            .then(
+                when {
+                    swatch == null -> Modifier.background(p.canvas).border(1.dp, p.inkFaint, SwatchShape)
+                    swatch.color == AppColor.Vice -> Modifier.drawBehind {
+                        // CSS angle: 0deg points up, clockwise; the line spans the box's projection on it.
+                        val rad = Math.toRadians(160.0)
+                        val dx = sin(rad).toFloat()
+                        val dy = -cos(rad).toFloat()
+                        val half = (abs(size.width * dx) + abs(size.height * dy)) / 2f
+                        val c = Offset(size.width / 2f, size.height / 2f)
+                        drawRect(
+                            Brush.linearGradient(
+                                *ViceStops,
+                                start = c - Offset(dx * half, dy * half),
+                                end = c + Offset(dx * half, dy * half),
+                            ),
+                        )
+                    }
+                    else -> Modifier.background(swatch.canvas)
+                },
+            )
+            .selectable(
+                selected = active,
+                interactionSource = src,
+                indication = null,
+                enabled = enabled,
+                role = Role.RadioButton,
+            ) { if (!active) { haptics.tick(); onPick() } }
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(name, style = Camu.type.label, color = if (swatch != null) onSwatch else p.ink, maxLines = 1, softWrap = false)
+        Box(
+            Modifier
+                .align(Alignment.TopEnd)
+                // Undo the 12 dp content padding so the check sits 5 dp from the corner.
+                .offset(x = 7.dp, y = 5.dp)
+                .size(16.dp)
+                .graphicsLayer { alpha = ring; scaleX = 0.6f + 0.4f * ring; scaleY = 0.6f + 0.4f * ring }
+                .clip(Capsule)
+                .background(if (swatch != null) onSwatch else p.ink),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.Check, contentDescription = null,
+                tint = swatch?.canvas ?: p.canvas, modifier = Modifier.size(11.dp),
+            )
+        }
+    }
+}
+
 private enum class HalfSide { Whole, Left, Right }
 
 /** A tiny phone screen in the given appearance: a header bar and a few content rows. */
@@ -698,6 +904,45 @@ private fun About(modifier: Modifier, onPrivacy: () -> Unit) {
             modifier = Modifier.padding(top = 12.dp, start = 24.dp, end = 24.dp),
         )
         CamuButton("Privacy Notice", onPrivacy, Modifier.fillMaxWidth().padding(top = 18.dp), kind = ButtonKind.Glass)
+    }
+}
+
+@Composable
+private fun ProRow(donator: Boolean, modifier: Modifier = Modifier) {
+    val p = Camu.colors
+    val openPro = LocalOpenPro.current
+    val haptics = rememberHaptics()
+    val src = remember { MutableInteractionSource() }
+    val title = if (donator) "CAMU+ Pro" else "Get CAMU+ Pro"
+    GlassCard(
+        modifier
+            .fillMaxWidth()
+            .pressScale(src)
+            .clip(InnerShape)
+            .clickable(src, indication = null, role = Role.Button) { haptics.tick(); openPro() }
+            .semantics { contentDescription = title },
+        shape = InnerShape,
+        padding = 16.dp,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(p.inkFaint),
+                contentAlignment = Alignment.Center,
+            ) {
+                ProBadge()
+            }
+            Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                Text(title, style = Camu.type.bodyStrong, color = p.ink)
+                Text(
+                    if (donator) "Thank you for supporting Camu+ ❤️" else "Unlock app colors",
+                    style = Camu.type.caption, color = p.inkSoft, modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null,
+                tint = p.inkSoft, modifier = Modifier.size(24.dp),
+            )
+        }
     }
 }
 

@@ -52,6 +52,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.camuplus.data.Diet
 import app.camuplus.data.OvalMenu
 import app.camuplus.data.OvalStatus
+import app.camuplus.data.isToday
 import app.camuplus.ui.AppViewModel
 import app.camuplus.ui.components.Capsule
 import app.camuplus.ui.components.Gap
@@ -91,13 +92,9 @@ fun OvalSheet(vm: AppViewModel, visible: Boolean, onClose: () -> Unit) {
 
     RootSheet(visible = visible, onClose = onClose, heightFraction = 0.9f) {
         val p = Camu.colors
-        val m = menu
-        val sub = when {
-            status == OvalStatus.Failed && m != null -> "Couldn't load the menu. Showing the last saved one."
-            status == OvalStatus.Failed -> "The menu isn't available right now."
-            m == null -> if (status == OvalStatus.Loading) "Updating…" else ""
-            else -> date(m.date)?.let { fmtDayLong(it) } ?: ""
-        }
+        // Only today's menu is shown; an older saved or published one never stands in for it.
+        val m = menu?.takeIf { it.isToday() }
+        val sub = m?.let { date(it.date)?.let(::fmtDayLong) } ?: ""
 
         Text("Today's Oval Menu", style = Camu.type.title, color = p.ink, modifier = Modifier.sheetStagger(0))
         if (sub.isNotEmpty()) {
@@ -106,7 +103,14 @@ fun OvalSheet(vm: AppViewModel, visible: Boolean, onClose: () -> Unit) {
         Gap(18)
 
         if (m == null) {
-            if (status != OvalStatus.Failed) {
+            if (status != OvalStatus.Loading) {
+                Text(
+                    "Menu has not been updated, yet.",
+                    style = Camu.type.body, color = p.inkSoft,
+                    modifier = Modifier.sheetStagger(1).fillMaxWidth().padding(vertical = 48.dp),
+                    textAlign = TextAlign.Center,
+                )
+            } else {
                 Column(
                     Modifier.sheetStagger(1).fillMaxWidth().padding(vertical = 48.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,

@@ -32,6 +32,8 @@ sealed interface LoginResult {
     data class Failed(val message: String) : LoginResult
 }
 
+private val ROLL_SHAPE = Regex("^\\d{2}WU\\d{7}$", RegexOption.IGNORE_CASE)
+
 class Repository(val context: Context) {
     val api = CamuApi(context)
     private val parentApi = CamuApi(context, cookieStore = "parent_cookies")
@@ -92,6 +94,7 @@ class Repository(val context: Context) {
             photoId = pg["PhotoImgID"].str(),
             tzOffset = pg["tzOfst"].num()?.toInt() ?: 330,
             stats = profileStats(pg),
+            rollNo = rollNumber(pg),
         )
         secure.student.save(email.trim(), password)
         profileFile.writeText(CamuJson.encodeToString(Profile.serializer(), profile))
@@ -546,6 +549,18 @@ class Repository(val context: Context) {
     }.getOrNull()
 
     /** The "About you" facts Camu's profile page shows. Family, address, phone, ID and income fields are left out on purpose. */
+    /** The Woxsen roll number (e.g. 23WU0123456): Roll no. or Admission no., else any login field shaped like one. */
+    private fun rollNumber(pg: JsonElement?): String? {
+        fun shaped(v: JsonElement?): String? {
+            val p = v as? JsonPrimitive ?: return null
+            if (!p.isString) return null
+            val t = p.content.trim()
+            return if (ROLL_SHAPE.matches(t)) t.uppercase(Locale.ROOT) else null
+        }
+        return shaped(pg["AplnNum"]) ?: shaped(pg["AdmNum"])
+            ?: pg.obj()?.values?.firstNotNullOfOrNull { shaped(it) }
+    }
+
     private fun profileStats(pg: JsonElement?): List<ProfileStat> {
         val tz = pg["tzOfst"].num()?.toInt() ?: 330
         fun value(key: String): String? {

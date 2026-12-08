@@ -2,7 +2,9 @@ package app.camuplus.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.camuplus.BuildConfig
 import app.camuplus.data.AppUpdate
+import app.camuplus.data.Donator
 import app.camuplus.data.GatePass
 import app.camuplus.data.LeaveRecord
 import app.camuplus.data.LoginResult
@@ -18,8 +20,11 @@ import app.camuplus.data.UpdateInstaller
 import app.camuplus.sync.SyncWorker
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 enum class SyncState { Idle, Syncing, Failed, SignedOut }
@@ -44,11 +49,14 @@ class AppViewModel(val repo: Repository) : ViewModel() {
 
     private var refreshJob: Job? = null
     private var lastUpdateCheck = 0L
-    private val updateDismissals = repo.context.getSharedPreferences("app_updates", 0)
+    // "Not now" hides a version only until the app is next launched, so nobody misses an update for good.
+    private var dismissedVersion: String? = null
 
     fun onAppOpened() {
         if (profile.value != null) refresh()
-        if (prefs.value.updateChecks && System.currentTimeMillis() - lastUpdateCheck > 6 * 3600_000L) {
+        if (profile.value != null && System.currentTimeMillis() - lastDonatorCheck >= 10 * 60_000L) checkDonator()
+        // Every launch checks (lastUpdateCheck starts at 0); returning to the app re-checks at most every 10 minutes.
+        if (prefs.value.updateChecks && System.currentTimeMillis() - lastUpdateCheck > 10 * 60_000L) {
             lastUpdateCheck = System.currentTimeMillis()
             viewModelScope.launch { UpdateChecker.check()?.let { _update.value = it } }
         }
@@ -96,15 +104,51 @@ class AppViewModel(val repo: Repository) : ViewModel() {
         }
     }
 
+    // CAMU+ Pro: the server decides; the last answer is cached in prefs so donators keep it offline.
+    private val _donator = MutableStateFlow(prefs.value.donator)
+    private val _forceDonator = MutableStateFlow(false)
+    val isDonator: StateFlow<Boolean> = combine(_donator, _forceDonator) { d, f -> d || (BuildConfig.DEBUG && f) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, prefs.value.donator)
+    private val _isFirstDonator = MutableStateFlow(false)
+    val isFirstDonator: StateFlow<Boolean> = _isFirstDonator.asStateFlow()
+    // True only once the server has confirmed this session's student is a donator (never from cache or debug force).
+    private val _donatorConfirmed = MutableStateFlow(false)
+    val donatorConfirmed: StateFlow<Boolean> = _donatorConfirmed.asStateFlow()
+    private var lastDonatorCheck = 0L
+
+    /** Debug builds only: forces donator features on for this process (the PWA's dev `?donator=1`). */
+    fun setForceDonator(on: Boolean) { _forceDonator.value = on }
+
+    private fun setDonator(donator: Boolean, first: Boolean) {
+        _donator.value = donator
+        _isFirstDonator.value = first
+        if (!donator) _donatorConfirmed.value = false
+        if (prefs.value.donator != donator) repo.settings.update { it.copy(donator = donator) }
+    }
+
+    /** Asks the server whether the signed-in student is a donator. On failure the last known answer stays. */
+    fun checkDonator() {
+        val p = profile.value
+        if (p == null) { setDonator(false, false); return }
+        lastDonatorCheck = System.currentTimeMillis()
+        viewModelScope.launch {
+            val roll = p.rollNo ?: p.stats.firstOrNull { it.label == "Roll no." }?.value
+            val answer = Donator.check(p.email, roll) ?: return@launch
+            if (profile.value?.email != p.email) return@launch   // signed out or switched meanwhile
+            setDonator(answer.donator, answer.firstDonator)
+            _donatorConfirmed.value = answer.donator
+        }
+    }
+
     suspend fun login(email: String, password: String): String? {
         val r = repo.login(email, password)
         return when (r) {
-            is LoginResult.Ok -> { refresh(); null }
+            is LoginResult.Ok -> { refresh(); checkDonator(); null }
             is LoginResult.Failed -> r.message
         }
     }
 
-    fun signOut() { repo.signOut(); _sync.value = SyncState.Idle }
+    fun signOut() { repo.signOut(); _sync.value = SyncState.Idle; setDonator(false, false) }
 
     fun updatePrefs(t: (Prefs) -> Prefs) {
         val before = prefs.value
@@ -225,10 +269,9 @@ class AppViewModel(val repo: Repository) : ViewModel() {
         return true
     }
 
-    fun isUpdateDismissed(version: String): Boolean =
-        updateDismissals.getString("dismissed_version", null) == version
+    fun isUpdateDismissed(version: String): Boolean = dismissedVersion == version
 
     fun dismissUpdate(version: String) {
-        updateDismissals.edit().putString("dismissed_version", version).apply()
+        dismissedVersion = version
     }
 }

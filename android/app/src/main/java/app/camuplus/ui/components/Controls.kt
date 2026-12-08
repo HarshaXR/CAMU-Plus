@@ -44,11 +44,23 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import app.camuplus.R
 import app.camuplus.data.Margin
 import app.camuplus.ui.theme.Camu
 import app.camuplus.ui.theme.LocalBatterySaver
@@ -291,6 +303,51 @@ fun Margin.sentence(): String = when (this) {
 fun StatusChip(text: String, color: Color, modifier: Modifier = Modifier) {
     Box(modifier.clip(Capsule).background(color.copy(alpha = 0.14f)).padding(horizontal = 10.dp, vertical = 4.dp)) {
         Text(text, style = Camu.type.caption, color = color)
+    }
+}
+
+// ---------- Pro badge ----------
+
+// Body only ships up to 700; the badge uses the 800 cut.
+@OptIn(ExperimentalTextApi::class)
+private val ProBadgeFont = FontFamily(
+    Font(
+        R.font.allo,
+        weight = FontWeight(800),
+        variationSettings = FontVariation.Settings(
+            FontVariation.weight(800),
+            FontVariation.Setting("opsz", 14f),
+            FontVariation.Setting("ROND", 24f),
+        ),
+    ),
+)
+
+private val ProBadgeShape = RoundedCornerShape(5.dp)
+
+/** Small inverted "PRO" tag for CAMU+ Pro features. */
+@Composable
+fun ProBadge(modifier: Modifier = Modifier) {
+    val p = Camu.colors
+    Box(
+        modifier
+            .height(18.dp)
+            .clip(ProBadgeShape)
+            .background(p.ink)
+            .padding(horizontal = 6.dp)
+            .clearAndSetSemantics { contentDescription = "Pro" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            "PRO",
+            style = TextStyle(
+                fontFamily = ProBadgeFont,
+                fontWeight = FontWeight(800),
+                fontSize = 11.sp,
+                lineHeight = 11.sp,
+                letterSpacing = 0.06.em,
+            ),
+            color = p.canvas,
+        )
     }
 }
 

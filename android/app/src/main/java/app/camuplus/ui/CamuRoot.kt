@@ -74,6 +74,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import app.camuplus.ui.screens.CoffeeSheet
 import app.camuplus.ui.screens.LocalOpenCoffee
+import app.camuplus.ui.screens.DonatorThanksSheet
+import app.camuplus.ui.screens.LocalOpenPro
+import app.camuplus.ui.screens.ProIntroSheet
+import app.camuplus.ui.screens.ProSheet
 import app.camuplus.ui.theme.LocalBatterySaver
 import app.camuplus.ui.screens.AttendanceHelpSheet
 import app.camuplus.ui.screens.AttendanceScreen
@@ -92,6 +96,7 @@ import app.camuplus.ui.screens.SyncingScreen
 import app.camuplus.ui.screens.TimetableScreen
 import app.camuplus.ui.theme.CamuTheme
 import dev.chrisbanes.haze.hazeSource
+import kotlinx.coroutines.delay
 import dev.chrisbanes.haze.rememberHazeState
 
 enum class Tab { Home, Attendance, Timetable, Leave, Settings }
@@ -112,9 +117,14 @@ fun CamuRoot(vm: AppViewModel) {
     val notice by vm.notice.collectAsStateWithLifecycle()
     val sync by vm.sync.collectAsStateWithLifecycle()
     val update by vm.update.collectAsStateWithLifecycle()
+    val isDonator by vm.isDonator.collectAsStateWithLifecycle()
+    val isFirstDonator by vm.isFirstDonator.collectAsStateWithLifecycle()
+    val donatorConfirmed by vm.donatorConfirmed.collectAsStateWithLifecycle()
 
-    // Battery saver forces the OLED-black dark theme.
-    val dark = prefs.batterySaver || when (prefs.theme) {
+    // App colors are a donator feature; battery saver overrides them.
+    val appColor = if (!prefs.batterySaver && isDonator) prefs.appColor else null
+    // Battery saver forces the OLED-black dark theme; app colors are dark palettes.
+    val dark = prefs.batterySaver || appColor != null || when (prefs.theme) {
         app.camuplus.data.ThemeChoice.Light -> false
         app.camuplus.data.ThemeChoice.Dark -> true
         app.camuplus.data.ThemeChoice.System -> androidx.compose.foundation.isSystemInDarkTheme()
@@ -129,7 +139,7 @@ fun CamuRoot(vm: AppViewModel) {
             }
         }
     }
-    CamuTheme(dark = dark) {
+    CamuTheme(dark = dark, appColor = appColor) {
         val pull = remember { PullHolder() }
         var showAutoApprove by rememberSaveable { mutableStateOf(false) }
         var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
@@ -138,6 +148,9 @@ fun CamuRoot(vm: AppViewModel) {
         var showHistory by rememberSaveable { mutableStateOf(false) }
         var showCoffee by rememberSaveable { mutableStateOf(false) }
         var showAttendanceHelp by rememberSaveable { mutableStateOf(false) }
+        var showPro by rememberSaveable { mutableStateOf(false) }
+        var showProIntro by rememberSaveable { mutableStateOf(false) }
+        var showDonatorThanks by rememberSaveable { mutableStateOf(false) }
         val sheetHost = remember { SheetHost() }
         val uri = LocalUriHandler.current
         LaunchedEffect(update?.version) {
@@ -152,6 +165,7 @@ fun CamuRoot(vm: AppViewModel) {
             LocalOpenLeaveHistory provides { showHistory = true },
             LocalOpenCoffee provides { showCoffee = true },
             LocalOpenAttendanceHelp provides { showAttendanceHelp = true },
+            LocalOpenPro provides { showPro = true },
             LocalSheetHost provides sheetHost,
         ) {
             val haze = rememberHazeState()
@@ -165,7 +179,41 @@ fun CamuRoot(vm: AppViewModel) {
             val inApp = profile != null && !firstSync
 
             LaunchedEffect(tab) { if (tab != Tab.Leave) showHistory = false }
-            val sheetOpen = showLeaveHelp || showCoffee || showAttendanceHelp || sheetHost.anyOpen
+
+            // What's-new sheets, once the splash is gone and the user is in the app. Each shows once
+            // (any close marks it seen) and never alongside the other.
+            val whatsNewReady = splash == 2 && inApp
+            LaunchedEffect(whatsNewReady, isDonator, prefs.proIntroSeen, showDonatorThanks) {
+                if (!whatsNewReady || isDonator || prefs.proIntroSeen || showDonatorThanks) return@LaunchedEffect
+                delay(400)
+                if (!showDonatorThanks) showProIntro = true
+            }
+            // Once per student (by email) the server confirms as a donator. donatorConfirmed is only true
+            // after a successful server check, so this never shows offline. First donators who saw it under
+            // the old device-wide flag (donatorThanksSeen) don't see it again.
+            val thanksEmail = profile?.email?.trim()?.lowercase().orEmpty()
+            val thanksSeen = thanksEmail.isEmpty() ||
+                thanksEmail in prefs.donatorThanksSeenFor.split(',') ||
+                (prefs.donatorThanksSeen && isFirstDonator)
+            LaunchedEffect(whatsNewReady, donatorConfirmed, thanksSeen, showProIntro) {
+                if (!whatsNewReady || !donatorConfirmed || thanksSeen || showProIntro) return@LaunchedEffect
+                delay(400)
+                if (!showProIntro) showDonatorThanks = true
+            }
+            val closeProIntro = {
+                vm.updatePrefs { it.copy(proIntroSeen = true) }
+                showProIntro = false
+            }
+            val closeDonatorThanks = {
+                if (thanksEmail.isNotEmpty()) vm.updatePrefs {
+                    val seen = it.donatorThanksSeenFor.split(',').filter(String::isNotEmpty)
+                    if (thanksEmail in seen) it else it.copy(donatorThanksSeenFor = (seen + thanksEmail).joinToString(","))
+                }
+                showDonatorThanks = false
+            }
+
+            val sheetOpen = showLeaveHelp || showCoffee || showAttendanceHelp || showPro || showProIntro ||
+                showDonatorThanks || sheetHost.anyOpen
             val navShift by animateFloatAsState(if (sheetOpen) 1f else 0f, calm(), label = "navShift")
             // iOS-style depth: the app recedes behind an open sheet. At 0 the layer is untouched.
             val depth by animateFloatAsState(
@@ -190,6 +238,10 @@ fun CamuRoot(vm: AppViewModel) {
             BackHandler(enabled = showLeaveHelp) { showLeaveHelp = false }
             BackHandler(enabled = showCoffee) { showCoffee = false }
             BackHandler(enabled = showAttendanceHelp) { showAttendanceHelp = false }
+            BackHandler(enabled = showProIntro) { closeProIntro() }
+            BackHandler(enabled = showDonatorThanks) { closeDonatorThanks() }
+            // After the intro so "Get Pro" hands back to the Pro sheet.
+            BackHandler(enabled = showPro) { showPro = false }
             // Black shows around the receding app layer while a sheet is open.
             Box(Modifier.fillMaxSize().background(if (depth > 0f) Color.Black else Color.Transparent)) {
               Box(Modifier.fillMaxSize().then(depthLayer)) {
@@ -241,7 +293,7 @@ fun CamuRoot(vm: AppViewModel) {
 
                 if (!showAutoApprove) TopEdgeBlur(haze, Modifier.align(Alignment.TopCenter))
                 if (inApp && splash > 0 && !showAutoApprove) {
-                    CamuHeader(pull, Modifier.align(Alignment.TopCenter))
+                    CamuHeader(pull, Modifier.align(Alignment.TopCenter), showPro = isDonator)
                     BottomEdgeBlur(haze, Modifier.align(Alignment.BottomCenter).then(navSlide))
                     GlassNavBar(
                         items = navItems,
@@ -260,6 +312,18 @@ fun CamuRoot(vm: AppViewModel) {
                 AutoLeaveHelpSheet(visible = showLeaveHelp, onClose = { showLeaveHelp = false })
                 CoffeeSheet(showCoffee) { showCoffee = false }
                 AttendanceHelpSheet(showAttendanceHelp) { showAttendanceHelp = false }
+                ProIntroSheet(
+                    visible = showProIntro,
+                    onGetPro = { closeProIntro(); showPro = true },
+                    onClose = closeProIntro,
+                )
+                DonatorThanksSheet(
+                    visible = showDonatorThanks,
+                    isFirstDonator = isFirstDonator,
+                    onTryColors = { closeDonatorThanks(); tab = Tab.Settings },
+                    onClose = closeDonatorThanks,
+                )
+                ProSheet(vm, showPro) { showPro = false }
                 SheetHostOutlet(sheetHost)
                 // Last in composition, and re-registered on each open, so it outranks every
                 // screen's BackHandler while a hosted sheet is showing.

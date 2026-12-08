@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -87,6 +88,7 @@ fun CamuHeader(
     modifier: Modifier = Modifier,
     anchor: WordmarkAnchor? = null,
     hideWordmark: Boolean = false,
+    showPro: Boolean = false,
 ) {
     val p = Camu.colors
     DisposableEffect(anchor) { onDispose { anchor?.bounds = null } }
@@ -138,6 +140,11 @@ fun CamuHeader(
                 },
                 style = Camu.type.caption, color = p.inkSoft, textAlign = TextAlign.End,
             )
+        }
+        // Donators keep a PRO badge in the caption's spot; it gives way while the caption shows.
+        if (showPro) {
+            val proAlpha by animateFloatAsState(if (dragging || refreshing) 0f else 1f, tween(220), label = "proBadge")
+            ProBadge(Modifier.align(Alignment.CenterEnd).padding(end = 20.dp).graphicsLayer { alpha = proAlpha })
         }
     }
 }

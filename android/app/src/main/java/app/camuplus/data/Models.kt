@@ -29,6 +29,7 @@ data class Profile(
     val photoPath: String? = null,
     val tzOffset: Int = 330,         // minutes; Camu sends it with each gate pass
     val stats: List<ProfileStat> = emptyList(),
+    val rollNo: String? = null,       // e.g. 23WU0123456; older saved profiles lack it
 )
 
 @Serializable

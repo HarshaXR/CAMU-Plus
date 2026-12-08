@@ -275,7 +275,10 @@ private fun DrawScope.drawLens(p: Palette, saver: Boolean, lift: Float, wide: Fl
     }
     val topA = mix(if (p.dark) 0.16f else 0.78f, if (p.dark) 0.10f else 0.34f, lift)
     val botA = mix(if (p.dark) 0.08f else 0.5f, if (p.dark) 0.04f else 0.16f, lift)
-    drawOutline(fill, Brush.verticalGradient(listOf(Color.White.copy(alpha = topA), Color.White.copy(alpha = botA))))
+    // With an app color on, the resting lens takes the palette's --lens-top/--lens-bottom (as the PWA does).
+    val lensTop = if (p.appColor != null) lerp(p.lensTop, Color.White.copy(alpha = topA), lift) else Color.White.copy(alpha = topA)
+    val lensBottom = if (p.appColor != null) lerp(p.lensBottom, Color.White.copy(alpha = botA), lift) else Color.White.copy(alpha = botA)
+    drawOutline(fill, Brush.verticalGradient(listOf(lensTop, lensBottom)))
     val l = lift.coerceIn(0f, 1f)
     if (l > 0.01f) {
         drawOutline(

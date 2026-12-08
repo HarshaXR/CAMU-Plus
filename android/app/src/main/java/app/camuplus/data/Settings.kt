@@ -7,11 +7,21 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class ThemeChoice { System, Light, Dark }
 
+/** A fixed app palette, a CAMU+ Pro (donator) feature. */
+enum class AppColor(val key: String) {
+    Red("red"), Blue("blue"), Green("green"), Purple("purple"), Vice("vice");
+
+    companion object {
+        fun fromKey(k: String?): AppColor? = entries.firstOrNull { it.key == k }
+    }
+}
+
 data class Prefs(
     val backgroundSync: Boolean = true,
     val haptics: Boolean = true,
     val updateChecks: Boolean = true,
     val gatePassReason: String = GatePass.DEFAULT_REASON,
+    val displayName: String? = null,   // one word of the student's name, chosen in Profile; null = default
     val theme: ThemeChoice = ThemeChoice.System,
     val autoApply: Boolean = false,
     val autoLeaveIntroSeen: Boolean = false,
@@ -22,6 +32,11 @@ data class Prefs(
     val reviewSettingsVisits: Int = 0,
     val reviewPromptDismissed: Boolean = false,
     val reviewPromptLastShownAt: Long = 0L,
+    val appColor: AppColor? = null,          // kept even when the user isn't a donator; only applied for donators
+    val donator: Boolean = false,            // last answer from the donator server
+    val proIntroSeen: Boolean = false,       // device-wide, like the PWA's localStorage flags
+    val donatorThanksSeen: Boolean = false,   // legacy: only ever set by first donators
+    val donatorThanksSeenFor: String = "",     // comma-separated lowercase emails that have seen the thanks sheet
 )
 
 val HOME_SECTIONS = listOf("update", "attendance", "next", "library", "tips")
@@ -47,6 +62,7 @@ class Settings(context: Context) {
         haptics = sp.getBoolean("haptics", true),
         updateChecks = sp.getBoolean("updateChecks", true),
         gatePassReason = sp.getString("gatePassReason", null) ?: GatePass.DEFAULT_REASON,
+        displayName = sp.getString("displayName", null),
         theme = runCatching { ThemeChoice.valueOf(sp.getString("theme", null) ?: "System") }.getOrDefault(ThemeChoice.System),
         autoApply = sp.getBoolean("autoApply", false),
         autoLeaveIntroSeen = sp.getBoolean("autoLeaveIntroSeen", false),
@@ -57,6 +73,11 @@ class Settings(context: Context) {
         reviewSettingsVisits = sp.getInt("reviewSettingsVisits", 0),
         reviewPromptDismissed = sp.getBoolean("reviewPromptDismissed", false),
         reviewPromptLastShownAt = sp.getLong("reviewPromptLastShownAt", 0L),
+        appColor = AppColor.fromKey(sp.getString("appColor", null)),
+        donator = sp.getBoolean("donator", false),
+        proIntroSeen = sp.getBoolean("proIntroSeen", false),
+        donatorThanksSeen = sp.getBoolean("donatorThanksSeen", false),
+        donatorThanksSeenFor = sp.getString("donatorThanksSeenFor", "") ?: "",
     )
 
     fun update(transform: (Prefs) -> Prefs) {
@@ -66,6 +87,7 @@ class Settings(context: Context) {
             .putBoolean("haptics", p.haptics)
             .putBoolean("updateChecks", p.updateChecks)
             .putString("gatePassReason", p.gatePassReason)
+            .putString("displayName", p.displayName)
             .putString("theme", p.theme.name)
             .putBoolean("autoApply", p.autoApply)
             .putBoolean("autoLeaveIntroSeen", p.autoLeaveIntroSeen)
@@ -76,6 +98,11 @@ class Settings(context: Context) {
             .putInt("reviewSettingsVisits", p.reviewSettingsVisits)
             .putBoolean("reviewPromptDismissed", p.reviewPromptDismissed)
             .putLong("reviewPromptLastShownAt", p.reviewPromptLastShownAt)
+            .putString("appColor", p.appColor?.key)
+            .putBoolean("donator", p.donator)
+            .putBoolean("proIntroSeen", p.proIntroSeen)
+            .putBoolean("donatorThanksSeen", p.donatorThanksSeen)
+            .putString("donatorThanksSeenFor", p.donatorThanksSeenFor)
             .apply()
         _prefs.value = p
     }

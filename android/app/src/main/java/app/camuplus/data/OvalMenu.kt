@@ -22,11 +22,14 @@ import java.util.concurrent.TimeUnit
 @Serializable data class OvalMenu(val date: String, val fetchedAt: Long, val breakfast: OvalMeal, val lunch: OvalMeal, val dinner: OvalMeal)
 enum class OvalStatus { Idle, Loading, Failed }
 
+/** True only for the menu dated today in India; older saved or published menus never count. */
+fun OvalMenu.isToday(): Boolean = date == LocalDate.now(OvalSource.IST).toString()
+
 /** Today's Oval mess menu, scraped from the student council's Next.js page (RSC payload in self.__next_f.push chunks). */
 object OvalSource {
     private const val BASE = "https://www.woxsenstudentcouncil.in/oval"
     private const val CACHE_FILE = "oval.json"
-    private val IST = ZoneId.of("Asia/Kolkata")
+    internal val IST: ZoneId = ZoneId.of("Asia/Kolkata")
     private val GROUPS = listOf("Main course", "Sides and Sweets", "Beverages")
 
     private val client = OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build()

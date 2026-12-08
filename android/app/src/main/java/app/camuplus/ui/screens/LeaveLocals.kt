@@ -13,3 +13,6 @@ val LocalOpenCoffee = staticCompositionLocalOf<() -> Unit> { {} }
 
 /** Opens the "Why 75%?" attendance explainer sheet, hosted in CamuRoot. */
 val LocalOpenAttendanceHelp = staticCompositionLocalOf<() -> Unit> { {} }
+
+/** Opens the CAMU+ Pro sheet, hosted in CamuRoot. */
+val LocalOpenPro = staticCompositionLocalOf<() -> Unit> { {} }

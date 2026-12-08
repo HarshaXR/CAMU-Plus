@@ -35,12 +35,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -62,7 +65,7 @@ val Capsule = RoundedCornerShape(percent = 50)
 
 /** The rim of a glass surface: bright where light hits (top-left), fading away (bottom-right). No shadow. */
 fun rimBrush(p: Palette) = Brush.linearGradient(
-    0f to p.glassEdgeHi, 0.45f to p.glassEdgeLo, 1f to p.glassEdgeHi.copy(alpha = p.glassEdgeHi.alpha * 0.35f),
+    0f to p.glassEdgeHi, 0.45f to p.glassEdgeLo, 1f to p.glassEdgeTail,
     start = Offset.Zero, end = Offset.Infinite,
 )
 
@@ -75,7 +78,7 @@ fun Modifier.glass(shape: Shape = CardShape, fill: Color = Camu.colors.glassFill
     val p = Camu.colors
     // Battery saver: nothing behind is blurred, so the fill goes opaque to keep overlays readable.
     val fillBrush = if (LocalBatterySaver.current) SolidColor(fill.compositeOver(if (p.dark) p.sheet else p.canvas))
-    else Brush.verticalGradient(listOf(fill, fill.copy(alpha = fill.alpha * 0.72f)))
+    else Brush.verticalGradient(listOf(fill, if (fill == p.glassFill) p.glassFillLo else fill.copy(alpha = fill.alpha * 0.72f)))
     return this
         .clip(shape)
         .background(fillBrush)
@@ -113,7 +116,7 @@ fun Modifier.liquidGlass(state: HazeState, shape: Shape = Capsule, lightFillScal
                 fallbackTint = HazeTint(p.canvas.copy(alpha = 0.92f)),
             ),
         )
-        .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = (if (p.dark) 0.06f else 0.22f) * fillScale), Color.Transparent)))
+        .background(Brush.verticalGradient(listOf(p.chromeSheen.copy(alpha = p.chromeSheen.alpha * fillScale), Color.Transparent)))
         .border(1.dp, rimBrush(p), shape)
 }
 
@@ -124,8 +127,25 @@ fun Modifier.liquidGlass(state: HazeState, shape: Shape = Capsule, lightFillScal
 @Composable
 fun AmbientField(modifier: Modifier = Modifier) {
     val p = Camu.colors
-    // Dark is OLED black: no highlight, so pixels stay off.
-    if (p.dark) { Box(modifier.fillMaxSize().background(p.canvas)); return }
+    if (p.dark) {
+        // App colors (PWA .ambient per data-palette): a same-hue glow from the top, or the Vice City sunset.
+        // Drawn whenever a layer is visible so palette switches fade the glow rather than pop it.
+        val hasGlow = p.ambientGlow.alpha > 0f
+        val hasSunset = p.sunsetSky.alpha > 0f || p.sunsetHaze.alpha > 0f || p.sunsetSun.alpha > 0f
+        // Plain dark is OLED black: no highlight, so pixels stay off.
+        if (!hasGlow && !hasSunset) { Box(modifier.fillMaxSize().background(p.canvas)); return }
+        Canvas(modifier.fillMaxSize().background(p.canvas)) {
+            val w = size.width; val h = size.height
+            // CSS paints the first background layer on top, so these go bottom-up.
+            if (p.sunsetSky.alpha > 0f) {
+                drawRect(Brush.verticalGradient(0f to p.sunsetSky, 0.45f to p.sunsetSky.copy(alpha = 0f)))
+            }
+            if (p.sunsetHaze.alpha > 0f) cssRadial(p.sunsetHaze, 0.5f * w, 1.15f * h, 1.5f * w, 0.7f * h, 0.72f)
+            if (p.sunsetSun.alpha > 0f) cssRadial(p.sunsetSun, 0.5f * w, 1.08f * h, 0.9f * w, 0.4f * h, 0.7f)
+            if (hasGlow) cssRadial(p.ambientGlow, 0.5f * w, -0.1f * h, 1.2f * w, 0.9f * h, 0.7f)
+        }
+        return
+    }
     val highlight = Color.White.copy(alpha = 0.55f)
     val settle = p.ink.copy(alpha = 0.035f)
     Canvas(modifier.fillMaxSize().background(p.canvas)) {
@@ -137,6 +157,22 @@ fun AmbientField(modifier: Modifier = Modifier) {
             ),
         )
         drawRect(Brush.verticalGradient(0.78f to Color.Transparent, 1f to settle))
+    }
+}
+
+/**
+ * CSS `radial-gradient(rx ry at cx cy, color, transparent stop)`: an elliptical gradient, drawn as a circle of
+ * radius [ry] stretched horizontally by rx/ry. Fades to the same hue at zero alpha, as CSS interpolates premultiplied.
+ */
+private fun DrawScope.cssRadial(color: Color, cx: Float, cy: Float, rx: Float, ry: Float, stop: Float) {
+    val w = size.width; val h = size.height
+    val sx = rx / ry
+    scale(scaleX = sx, scaleY = 1f, pivot = Offset(cx, cy)) {
+        drawRect(
+            Brush.radialGradient(0f to color, stop to color.copy(alpha = 0f), center = Offset(cx, cy), radius = ry),
+            topLeft = Offset(cx - cx / sx, 0f),
+            size = Size(w / sx, h),
+        )
     }
 }
 
