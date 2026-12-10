@@ -9,10 +9,12 @@ enum class ThemeChoice { System, Light, Dark }
 
 /** A fixed app palette, a CAMU+ Pro (donator) feature. */
 enum class AppColor(val key: String) {
-    Red("red"), Blue("blue"), Green("green"), Purple("purple"), Vice("vice");
+    Red("red"), Blue("blue"), Green("green"), Graduation("graduation"), Vice("vice"),
+    Hala("hala"), FcbClassic("fcb-classic"), FcbBlack("fcb-black"), FcbPink("fcb-pink");
 
     companion object {
-        fun fromKey(k: String?): AppColor? = entries.firstOrNull { it.key == k }
+        // "purple" is the saved key of the palette Graduation replaced; keep those users on a palette.
+        fun fromKey(k: String?): AppColor? = if (k == "purple") Graduation else entries.firstOrNull { it.key == k }
     }
 }
 

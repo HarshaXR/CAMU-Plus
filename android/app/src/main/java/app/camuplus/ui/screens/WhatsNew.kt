@@ -62,7 +62,7 @@ fun ProIntroSheet(visible: Boolean, onGetPro: () -> Unit, onClose: () -> Unit) {
         onClose = onClose,
         title = "Introducing CAMU+ Pro",
         paragraphs = listOf(
-            "App colors lock Camu+ to a rich Red, Blue, Green, Purple, or the Vice City sunset.",
+            "App colors lock Camu+ to a rich Red, Blue, Green, Graduation, or the Vice City sunset.",
             "Plus a Pro badge at the top of the app. Camu+ itself stays free.",
         ),
         primary = "Get Pro",
@@ -81,7 +81,7 @@ fun DonatorThanksSheet(visible: Boolean, isFirstDonator: Boolean, onTryColors: (
         paragraphs = listOf(
             if (isFirstDonator) "You supported Camu+ before Pro even existed, so it's yours. CAMU+ Pro is unlocked on your account."
             else "Your support keeps Camu+ going. CAMU+ Pro is now unlocked on your account.",
-            "Try App colors: lock Camu+ to Red, Blue, Green, Purple, or the Vice City sunset.",
+            "Try App colors: lock Camu+ to Red, Blue, Green, Graduation, or the Vice City sunset.",
         ),
         primary = "Try App colors",
         onPrimary = onTryColors,

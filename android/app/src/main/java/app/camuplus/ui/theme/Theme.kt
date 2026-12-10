@@ -62,12 +62,22 @@ data class Palette(
     /** Resting nav-bar lens fill, top and bottom (PWA --lens-top / --lens-bottom). */
     val lensTop: Color,
     val lensBottom: Color,
-    /** App-color ambient: same-hue glow from the top (red/blue/green/purple). */
+    /** App-color ambient: same-hue glow from the top (red/blue/green). */
     val ambientGlow: Color = Color.Transparent,
     /** Vice City sunset layers: violet sky from the top, magenta haze and orange sun from the bottom. */
     val sunsetSky: Color = Color.Transparent,
     val sunsetHaze: Color = Color.Transparent,
     val sunsetSun: Color = Color.Transparent,
+    /** Graduation wallpaper: sky gradient stops top to bottom, plus soft cloud blobs; a canvas scrim keeps text readable. */
+    val wallTop: Color = Color.Transparent,
+    val wallUpper: Color = Color.Transparent,
+    val wallLower: Color = Color.Transparent,
+    val wallBottom: Color = Color.Transparent,
+    val wallCloud: Color = Color.Transparent,
+    /** Photo-wallpaper overlays (PWA `.ambient`): a top-to-bottom scrim over the picture and, for Hala, an edge vignette. */
+    val wallScrimTop: Color = Color.Transparent,
+    val wallScrimBottom: Color = Color.Transparent,
+    val wallVignette: Color = Color.Transparent,
     /** The donator app color in use, or null for the plain light/dark themes. */
     val appColor: AppColor? = null,
 )
@@ -167,9 +177,73 @@ val GreenPalette = appPalette(
     AppColor.Green, Color(0xFF0B2117), Color(0xFF163526), Color(0xFFEDF8F2), Color(0xFFA2C7B3), Color(0xFFBEF0D6),
     good = Color(0xFF5FE0B8), glow = rgba(40, 150, 100, 0.2f),
 )
-val PurplePalette = appPalette(
-    AppColor.Purple, Color(0xFF1C0F33), Color(0xFF2B1B4B), Color(0xFFF4EFFF), Color(0xFFB9A9D9), Color(0xFFD6C4FF),
-    glow = rgba(132, 80, 220, 0.22f),
+val GraduationPalette = appPalette(
+    AppColor.Graduation, Color(0xFF3A1450), Color(0xFF4A1C5E), Color(0xFFFFF3F8), Color(0xFFE3B9D6), rgba(255, 190, 220, 1f),
+    good = Color(0xFF5FE0B8),
+).copy(
+    glassFill = rgba(255, 190, 220, 0.12f),
+    glassFillLo = rgba(255, 190, 220, 0.08f),
+    glassEdgeHi = rgba(255, 190, 220, 0.28f),
+    glassEdgeLo = rgba(255, 190, 220, 0.06f),
+    glassEdgeTail = rgba(255, 190, 220, 0.1f),
+    chromeSheen = rgba(255, 190, 220, 0.08f),
+    lensTop = rgba(255, 190, 220, 0.2f),
+    lensBottom = rgba(255, 190, 220, 0.1f),
+    // Procedural sky stays underneath the photo (CSS keeps it as the bottom layer).
+    wallTop = Color(0xFF5B1E86),
+    wallUpper = Color(0xFFA2369E),
+    wallLower = Color(0xFFD9577F),
+    wallBottom = Color(0xFFF08A5D),
+    wallCloud = Color(0xFFF7B7D6).copy(alpha = 0.18f),
+    wallScrimTop = rgba(58, 20, 80, 0.35f),
+    wallScrimBottom = rgba(58, 20, 80, 0.55f),
+)
+val HalaPalette = appPalette(
+    AppColor.Hala, Color(0xFF0E3537), Color(0xFF134347), Color(0xFFF4ECDD), Color(0xFFB9CFC8), rgba(244, 236, 221, 1f),
+    good = Color(0xFF6FE3C0), warn = Color(0xFFF2C56B),
+).copy(
+    glassFill = rgba(200, 236, 228, 0.1f),
+    glassFillLo = rgba(200, 236, 228, 0.07f),
+    glassEdgeHi = rgba(244, 236, 221, 0.26f),
+    glassEdgeTail = rgba(244, 236, 221, 0.1f),
+    chromeTint = rgba(14, 53, 55, 0.5f),
+    wallScrimTop = rgba(18, 64, 63, 0.30f),
+    wallScrimBottom = rgba(10, 43, 45, 0.48f),
+    wallVignette = rgba(4, 24, 26, 0.55f),
+)
+val FcbClassicPalette = appPalette(
+    AppColor.FcbClassic, Color(0xFF120F21), Color(0xFF211A31), Color(0xFFF7F1EC), Color(0xFFC6B9D2), rgba(197, 190, 235, 1f),
+).copy(
+    glassFill = rgba(197, 190, 235, 0.1f),
+    glassFillLo = rgba(197, 190, 235, 0.065f),
+    glassEdgeHi = rgba(230, 217, 193, 0.26f),
+    glassEdgeTail = rgba(197, 190, 235, 0.1f),
+    chromeTint = rgba(18, 15, 33, 0.5f),
+    wallScrimTop = rgba(14, 14, 34, 0.42f),
+    wallScrimBottom = rgba(13, 12, 31, 0.62f),
+)
+val FcbBlackPalette = appPalette(
+    AppColor.FcbBlack, Color(0xFF09080D), Color(0xFF19161F), Color(0xFFF4F1F7), Color(0xFFB5ADBF), rgba(198, 174, 231, 1f),
+).copy(
+    glassEdgeHi = rgba(230, 210, 255, 0.23f),
+    chromeTint = rgba(9, 8, 13, 0.55f),
+    chromeSheen = rgba(198, 174, 231, 0.06f),
+    lensTop = rgba(198, 174, 231, 0.16f),
+    lensBottom = rgba(198, 174, 231, 0.08f),
+    wallScrimTop = rgba(8, 7, 13, 0.38f),
+    wallScrimBottom = rgba(8, 7, 13, 0.58f),
+)
+val FcbPinkPalette = appPalette(
+    AppColor.FcbPink, Color(0xFF39162F), Color(0xFF4A1D40), Color(0xFFFFF1F8), Color(0xFFE6B9D4), rgba(255, 195, 229, 1f),
+    bad = Color(0xFFFF9BC7),
+).copy(
+    glassFill = rgba(255, 195, 229, 0.1f),
+    glassFillLo = rgba(255, 195, 229, 0.065f),
+    glassEdgeHi = rgba(255, 222, 243, 0.27f),
+    glassEdgeTail = rgba(255, 195, 229, 0.1f),
+    chromeTint = rgba(57, 22, 47, 0.55f),
+    wallScrimTop = rgba(48, 16, 43, 0.58f),
+    wallScrimBottom = rgba(47, 17, 43, 0.7f),
 )
 val VicePalette = appPalette(
     AppColor.Vice, Color(0xFF1A0A2E), Color(0xFF2C1246), Color(0xFFFFF0F7), Color(0xFFD8ABD2), Color(0xFFFFAAD7),
@@ -185,8 +259,23 @@ val AppColor.palette: Palette
         AppColor.Red -> RedPalette
         AppColor.Blue -> BluePalette
         AppColor.Green -> GreenPalette
-        AppColor.Purple -> PurplePalette
+        AppColor.Graduation -> GraduationPalette
         AppColor.Vice -> VicePalette
+        AppColor.Hala -> HalaPalette
+        AppColor.FcbClassic -> FcbClassicPalette
+        AppColor.FcbBlack -> FcbBlackPalette
+        AppColor.FcbPink -> FcbPinkPalette
+    }
+
+/** Photo wallpaper (drawable-nodpi JPEG) for an app color, or null for color-only palettes. */
+val AppColor.wallpaper: Int?
+    get() = when (this) {
+        AppColor.Graduation -> R.drawable.wp_graduation
+        AppColor.Hala -> R.drawable.wp_hala_madrid
+        AppColor.FcbClassic -> R.drawable.wp_fcb_classic
+        AppColor.FcbBlack -> R.drawable.wp_fcb_black
+        AppColor.FcbPink -> R.drawable.wp_fcb_pink
+        else -> null
     }
 
 /** System bar colour for an app color (PWA PALETTE_CANVAS / theme-color). */
@@ -280,6 +369,14 @@ private fun animatedPalette(target: Palette): Palette {
         sunsetSky = anim(target.sunsetSky, 0, "sunsetSky"),
         sunsetHaze = anim(target.sunsetHaze, 0, "sunsetHaze"),
         sunsetSun = anim(target.sunsetSun, 0, "sunsetSun"),
+        wallTop = anim(target.wallTop, 0, "wallTop"),
+        wallUpper = anim(target.wallUpper, 0, "wallUpper"),
+        wallLower = anim(target.wallLower, 0, "wallLower"),
+        wallBottom = anim(target.wallBottom, 0, "wallBottom"),
+        wallCloud = anim(target.wallCloud, 0, "wallCloud"),
+        wallScrimTop = anim(target.wallScrimTop, 0, "wallScrimTop"),
+        wallScrimBottom = anim(target.wallScrimBottom, 0, "wallScrimBottom"),
+        wallVignette = anim(target.wallVignette, 0, "wallVignette"),
         sheet = anim(target.sheet, 70, "sheet"),
         glassFill = anim(target.glassFill, 70, "glassFill"),
         glassFillLo = anim(target.glassFillLo, 70, "glassFillLo"),

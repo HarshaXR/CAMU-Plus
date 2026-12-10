@@ -56,6 +56,7 @@ import app.camuplus.ui.components.CamuHeader
 import app.camuplus.ui.components.GlassNavBar
 import app.camuplus.ui.components.HeaderHeight
 import app.camuplus.ui.components.LocalSheetHost
+import app.camuplus.ui.components.LocalWallpaperHaze
 import app.camuplus.ui.components.SheetHost
 import app.camuplus.ui.components.SheetHostOutlet
 import app.camuplus.ui.components.LocalHapticsOn
@@ -152,6 +153,8 @@ fun CamuRoot(vm: AppViewModel) {
         var showProIntro by rememberSaveable { mutableStateOf(false) }
         var showDonatorThanks by rememberSaveable { mutableStateOf(false) }
         val sheetHost = remember { SheetHost() }
+        // Wallpaper only (no content), so cards on wallpaper themes can frost it without sampling themselves.
+        val wallpaperHaze = rememberHazeState()
         val uri = LocalUriHandler.current
         LaunchedEffect(update?.version) {
             showUpdateDialog = update?.let { !vm.isUpdateDismissed(it.version) } == true
@@ -167,6 +170,7 @@ fun CamuRoot(vm: AppViewModel) {
             LocalOpenAttendanceHelp provides { showAttendanceHelp = true },
             LocalOpenPro provides { showPro = true },
             LocalSheetHost provides sheetHost,
+            LocalWallpaperHaze provides wallpaperHaze,
         ) {
             val haze = rememberHazeState()
             var tab by rememberSaveable { mutableStateOf(Tab.Home) }
@@ -248,7 +252,7 @@ fun CamuRoot(vm: AppViewModel) {
                 // Everything inside this box is what the glass chrome blurs.
                 // Dialogs open in their own window, so the app behind them is blurred here.
                 Box(Modifier.fillMaxSize().hazeSource(haze)) {
-                    AmbientField()
+                    AmbientField(Modifier.hazeSource(wallpaperHaze))
                     if (splash == 0) {
                         // Nothing yet: the app composes as the wordmark dissolves, so its entrance is seen.
                     } else if (profile == null) {

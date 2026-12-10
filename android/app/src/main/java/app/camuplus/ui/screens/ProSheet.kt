@@ -49,7 +49,7 @@ fun ProSheet(vm: AppViewModel, visible: Boolean, onClose: () -> Unit) {
         Gap(14)
         Column(Modifier.sheetStagger(2), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                "CAMU+ Pro unlocks App colors: lock Camu+ to a rich Red, Blue, Green, Purple, or the Vice City sunset theme, and a Pro badge at the top of the app.",
+                "CAMU+ Pro unlocks App colors: lock Camu+ to a rich Red, Blue, Green, Graduation, or the Vice City sunset theme, and a Pro badge at the top of the app.",
                 style = Camu.type.body, color = p.inkSoft,
             )
             Text(
@@ -67,7 +67,7 @@ fun ProSheet(vm: AppViewModel, visible: Boolean, onClose: () -> Unit) {
         } else {
             Column(Modifier.sheetStagger(3), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("How to get it", style = Camu.type.bodyStrong, color = p.ink)
-                Text("1. Donate any amount above ₹49 using the button below.", style = Camu.type.body, color = p.inkSoft)
+                Text("1. Donate ₹79 or more using the button below.", style = Camu.type.body, color = p.inkSoft)
                 Text("2. Send a screenshot of the payment on WhatsApp, with your Woxsen email.", style = Camu.type.body, color = p.inkSoft)
                 Text("3. Pro unlocks on your account within a day.", style = Camu.type.body, color = p.inkSoft)
             }

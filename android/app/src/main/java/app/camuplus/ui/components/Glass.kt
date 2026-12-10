@@ -8,7 +8,10 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -28,9 +31,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
@@ -45,12 +50,16 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.camuplus.R
 import app.camuplus.ui.Notice
 import app.camuplus.ui.theme.Camu
 import app.camuplus.ui.theme.LocalBatterySaver
 import app.camuplus.ui.theme.Palette
+import app.camuplus.ui.theme.wallpaper
 import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -69,13 +78,53 @@ fun rimBrush(p: Palette) = Brush.linearGradient(
     start = Offset.Zero, end = Offset.Infinite,
 )
 
+/** Haze source covering only the wallpaper ([AmbientField]), provided by CamuRoot. Null outside the app root. */
+val LocalWallpaperHaze = staticCompositionLocalOf<HazeState?> { null }
+
+/** True when the palette draws a wallpaper (Vice sunset or a photo theme) and battery saver is off. */
+@Composable
+fun hasWallpaper(): Boolean {
+    val p = Camu.colors
+    if (LocalBatterySaver.current || !p.dark) return false
+    return p.appColor?.wallpaper != null ||
+        p.sunsetSky.alpha > 0f || p.sunsetHaze.alpha > 0f || p.sunsetSun.alpha > 0f ||
+        p.wallTop.alpha > 0f || p.wallUpper.alpha > 0f || p.wallLower.alpha > 0f ||
+        p.wallBottom.alpha > 0f || p.wallCloud.alpha > 0f ||
+        p.wallScrimTop.alpha > 0f || p.wallScrimBottom.alpha > 0f || p.wallVignette.alpha > 0f
+}
+
 /**
- * Frosted glass for content cards. These sit over the soft, static color field, which is already
- * as smooth as a Gaussian blur would make it, so no live blur is needed (and nothing can shimmer while scrolling).
+ * Frosted glass for content cards. On most palettes these sit over a soft, static color field that is
+ * already as smooth as a Gaussian blur would make it, so they are a flat fill with no live blur (and
+ * nothing can shimmer while scrolling).
+ *
+ * Wallpaper themes (Vice, Graduation, Hala, FCB) are the exception: the sky/sunset has real detail, so cards blur
+ * [LocalWallpaperHaze] (the wallpaper alone, never other content) and use a slightly stronger fill to keep
+ * text readable. Below API 31 Haze can't blur and draws its fallback tint instead.
  */
 @Composable
 fun Modifier.glass(shape: Shape = CardShape, fill: Color = Camu.colors.glassFill): Modifier {
     val p = Camu.colors
+    val wallpaperHaze = LocalWallpaperHaze.current
+    if (wallpaperHaze != null && hasWallpaper()) {
+        // ~1.5x the fill, capped at 0.3 (never lowering a fill that is already stronger).
+        fun boost(c: Color) = c.copy(alpha = maxOf(c.alpha, minOf(c.alpha * 1.5f, 0.3f)))
+        val lo = if (fill == p.glassFill) p.glassFillLo else fill.copy(alpha = fill.alpha * 0.72f)
+        return this
+            .clip(shape)
+            .hazeEffect(
+                state = wallpaperHaze,
+                style = HazeStyle(
+                    backgroundColor = p.canvas,
+                    tints = listOf(HazeTint(p.canvas.copy(alpha = 0.28f))),
+                    blurRadius = 24.dp,
+                    noiseFactor = 0.03f,
+                    fallbackTint = HazeTint(p.canvas.copy(alpha = 0.6f)),
+                ),
+            )
+            .background(Brush.verticalGradient(listOf(boost(fill), boost(lo))))
+            .border(1.dp, rimBrush(p), shape)
+    }
     // Battery saver: nothing behind is blurred, so the fill goes opaque to keep overlays readable.
     val fillBrush = if (LocalBatterySaver.current) SolidColor(fill.compositeOver(if (p.dark) p.sheet else p.canvas))
     else Brush.verticalGradient(listOf(fill, if (fill == p.glassFill) p.glassFillLo else fill.copy(alpha = fill.alpha * 0.72f)))
@@ -128,21 +177,60 @@ fun Modifier.liquidGlass(state: HazeState, shape: Shape = Capsule, lightFillScal
 fun AmbientField(modifier: Modifier = Modifier) {
     val p = Camu.colors
     if (p.dark) {
-        // App colors (PWA .ambient per data-palette): a same-hue glow from the top, or the Vice City sunset.
-        // Drawn whenever a layer is visible so palette switches fade the glow rather than pop it.
+        // App colors (PWA .ambient per data-palette): a same-hue glow from the top, the Vice City sunset,
+        // or a photo wallpaper (Graduation, Hala, FCB) under its scrim.
+        // Drawn whenever a layer is visible so palette switches fade the layers rather than pop them.
+        val wallpaper = if (LocalBatterySaver.current) null else p.appColor?.wallpaper
         val hasGlow = p.ambientGlow.alpha > 0f
         val hasSunset = p.sunsetSky.alpha > 0f || p.sunsetHaze.alpha > 0f || p.sunsetSun.alpha > 0f
+        val hasWall = p.wallTop.alpha > 0f || p.wallBottom.alpha > 0f
+        val hasScrim = p.wallScrimTop.alpha > 0f || p.wallScrimBottom.alpha > 0f || p.wallVignette.alpha > 0f
         // Plain dark is OLED black: no highlight, so pixels stay off.
-        if (!hasGlow && !hasSunset) { Box(modifier.fillMaxSize().background(p.canvas)); return }
-        Canvas(modifier.fillMaxSize().background(p.canvas)) {
-            val w = size.width; val h = size.height
-            // CSS paints the first background layer on top, so these go bottom-up.
-            if (p.sunsetSky.alpha > 0f) {
-                drawRect(Brush.verticalGradient(0f to p.sunsetSky, 0.45f to p.sunsetSky.copy(alpha = 0f)))
+        if (!hasGlow && !hasSunset && !hasWall && !hasScrim && wallpaper == null) { Box(modifier.fillMaxSize().background(p.canvas)); return }
+        Box(modifier.fillMaxSize().background(p.canvas)) {
+            Canvas(Modifier.fillMaxSize()) {
+                val w = size.width; val h = size.height
+                // CSS paints the first background layer on top, so these go bottom-up.
+                if (p.sunsetSky.alpha > 0f) {
+                    drawRect(Brush.verticalGradient(0f to p.sunsetSky, 0.45f to p.sunsetSky.copy(alpha = 0f)))
+                }
+                if (p.sunsetHaze.alpha > 0f) cssRadial(p.sunsetHaze, 0.5f * w, 1.15f * h, 1.5f * w, 0.7f * h, 0.72f)
+                if (p.sunsetSun.alpha > 0f) cssRadial(p.sunsetSun, 0.5f * w, 1.08f * h, 0.9f * w, 0.4f * h, 0.7f)
+                if (hasGlow) cssRadial(p.ambientGlow, 0.5f * w, -0.1f * h, 1.2f * w, 0.9f * h, 0.7f)
+                if (hasWall) {
+                    // Graduation's procedural sky: the bottom layer under its photo, seen only while the photo fades in.
+                    drawRect(
+                        Brush.verticalGradient(
+                            0f to p.wallTop, 0.38f to p.wallUpper, 0.68f to p.wallLower, 1f to p.wallBottom,
+                        ),
+                    )
+                    if (p.wallCloud.alpha > 0f) {
+                        cssRadial(p.wallCloud, 0.18f * w, 0.31f * h, 0.85f * w, 0.11f * h, 1f)
+                        cssRadial(p.wallCloud, 0.84f * w, 0.43f * h, 0.8f * w, 0.1f * h, 1f)
+                        cssRadial(p.wallCloud, 0.3f * w, 0.55f * h, 0.7f * w, 0.08f * h, 1f)
+                    }
+                }
             }
-            if (p.sunsetHaze.alpha > 0f) cssRadial(p.sunsetHaze, 0.5f * w, 1.15f * h, 1.5f * w, 0.7f * h, 0.72f)
-            if (p.sunsetSun.alpha > 0f) cssRadial(p.sunsetSun, 0.5f * w, 1.08f * h, 0.9f * w, 0.4f * h, 0.7f)
-            if (hasGlow) cssRadial(p.ambientGlow, 0.5f * w, -0.1f * h, 1.2f * w, 0.9f * h, 0.7f)
+            // `background: url() <x> <y> / cover`; Graduation sits at center 35%, the rest centered.
+            Crossfade(wallpaper, Modifier.fillMaxSize(), animationSpec = tween(450), label = "wallpaper") { res ->
+                if (res != null) {
+                    Image(
+                        painterResource(res), contentDescription = null, modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                        alignment = if (res == R.drawable.wp_graduation) BiasAlignment(0f, -0.3f) else Alignment.Center,
+                    )
+                }
+            }
+            if (hasScrim) {
+                Canvas(Modifier.fillMaxSize()) {
+                    drawRect(Brush.verticalGradient(listOf(p.wallScrimTop, p.wallScrimBottom)))
+                    // Hala: radial-gradient(130% 90% at 50% 40%, transparent 55%, vignette 100%).
+                    if (p.wallVignette.alpha > 0f) {
+                        val w = size.width; val h = size.height
+                        cssRadialStops(0.5f * w, 0.4f * h, 1.3f * w, 0.9f * h, 0.55f to p.wallVignette.copy(alpha = 0f), 1f to p.wallVignette)
+                    }
+                }
+            }
         }
         return
     }
@@ -164,12 +252,16 @@ fun AmbientField(modifier: Modifier = Modifier) {
  * CSS `radial-gradient(rx ry at cx cy, color, transparent stop)`: an elliptical gradient, drawn as a circle of
  * radius [ry] stretched horizontally by rx/ry. Fades to the same hue at zero alpha, as CSS interpolates premultiplied.
  */
-private fun DrawScope.cssRadial(color: Color, cx: Float, cy: Float, rx: Float, ry: Float, stop: Float) {
+private fun DrawScope.cssRadial(color: Color, cx: Float, cy: Float, rx: Float, ry: Float, stop: Float) =
+    cssRadialStops(cx, cy, rx, ry, 0f to color, stop to color.copy(alpha = 0f))
+
+/** [cssRadial] with explicit color stops; the last stop extends past the ellipse, as in CSS. */
+private fun DrawScope.cssRadialStops(cx: Float, cy: Float, rx: Float, ry: Float, vararg stops: Pair<Float, Color>) {
     val w = size.width; val h = size.height
     val sx = rx / ry
     scale(scaleX = sx, scaleY = 1f, pivot = Offset(cx, cy)) {
         drawRect(
-            Brush.radialGradient(0f to color, stop to color.copy(alpha = 0f), center = Offset(cx, cy), radius = ry),
+            Brush.radialGradient(*stops, center = Offset(cx, cy), radius = ry),
             topLeft = Offset(cx - cx / sx, 0f),
             size = Size(w / sx, h),
         )
