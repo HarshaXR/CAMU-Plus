@@ -34,12 +34,15 @@ data class Prefs(
     val reviewSettingsVisits: Int = 0,
     val reviewPromptDismissed: Boolean = false,
     val reviewPromptLastShownAt: Long = 0L,
-    val appColor: AppColor? = null,          // kept even when the user isn't a donator; only applied for donators
+    val themeKey: String? = null,            // saved app-theme key: a built-in AppColor key or a remote wallpaper key
     val donator: Boolean = false,            // last answer from the donator server
     val proIntroSeen: Boolean = false,       // device-wide, like the PWA's localStorage flags
     val donatorThanksSeen: Boolean = false,   // legacy: only ever set by first donators
     val donatorThanksSeenFor: String = "",     // comma-separated lowercase emails that have seen the thanks sheet
-)
+) {
+    /** The built-in palette for [themeKey], or null for Off or a remote (manifest) wallpaper theme. */
+    val appColor: AppColor? get() = AppColor.fromKey(themeKey)
+}
 
 val HOME_SECTIONS = listOf("update", "attendance", "next", "library", "tips")
 
@@ -75,7 +78,7 @@ class Settings(context: Context) {
         reviewSettingsVisits = sp.getInt("reviewSettingsVisits", 0),
         reviewPromptDismissed = sp.getBoolean("reviewPromptDismissed", false),
         reviewPromptLastShownAt = sp.getLong("reviewPromptLastShownAt", 0L),
-        appColor = AppColor.fromKey(sp.getString("appColor", null)),
+        themeKey = sp.getString("appColor", null),
         donator = sp.getBoolean("donator", false),
         proIntroSeen = sp.getBoolean("proIntroSeen", false),
         donatorThanksSeen = sp.getBoolean("donatorThanksSeen", false),
@@ -100,7 +103,7 @@ class Settings(context: Context) {
             .putInt("reviewSettingsVisits", p.reviewSettingsVisits)
             .putBoolean("reviewPromptDismissed", p.reviewPromptDismissed)
             .putLong("reviewPromptLastShownAt", p.reviewPromptLastShownAt)
-            .putString("appColor", p.appColor?.key)
+            .putString("appColor", p.themeKey)
             .putBoolean("donator", p.donator)
             .putBoolean("proIntroSeen", p.proIntroSeen)
             .putBoolean("donatorThanksSeen", p.donatorThanksSeen)

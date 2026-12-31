@@ -12,6 +12,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -81,12 +82,42 @@ fun rimBrush(p: Palette) = Brush.linearGradient(
 /** Haze source covering only the wallpaper ([AmbientField]), provided by CamuRoot. Null outside the app root. */
 val LocalWallpaperHaze = staticCompositionLocalOf<HazeState?> { null }
 
+/** The active wallpaper photo: a bundled drawable (built-in theme) or a cached file (remote theme). */
+sealed interface WallpaperImage {
+    data class Res(@androidx.annotation.DrawableRes val res: Int) : WallpaperImage
+    data class Local(val file: java.io.File) : WallpaperImage
+}
+
+/** The active theme's wallpaper photo, provided by CamuRoot; null when the theme has none. */
+val LocalWallpaperImage = staticCompositionLocalOf<WallpaperImage?> { null }
+
+/** Decodes a cached wallpaper file off the main thread, downsampled to about the screen width. */
+@Composable
+private fun rememberWallpaperFile(file: java.io.File): androidx.compose.ui.graphics.ImageBitmap? {
+    val targetPx = with(androidx.compose.ui.platform.LocalConfiguration.current) {
+        (screenWidthDp * androidx.compose.ui.platform.LocalDensity.current.density).toInt().coerceIn(720, 1600)
+    }
+    val bmp by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, file.path, file.length()) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeFile(file.path, bounds)
+                var sample = 1
+                while (bounds.outWidth / (sample * 2) >= targetPx) sample *= 2
+                android.graphics.BitmapFactory.decodeFile(file.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+                    ?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    return bmp
+}
+
 /** True when the palette draws a wallpaper (Vice sunset or a photo theme) and battery saver is off. */
 @Composable
 fun hasWallpaper(): Boolean {
     val p = Camu.colors
     if (LocalBatterySaver.current || !p.dark) return false
-    return p.appColor?.wallpaper != null ||
+    return LocalWallpaperImage.current != null ||
         p.sunsetSky.alpha > 0f || p.sunsetHaze.alpha > 0f || p.sunsetSun.alpha > 0f ||
         p.wallTop.alpha > 0f || p.wallUpper.alpha > 0f || p.wallLower.alpha > 0f ||
         p.wallBottom.alpha > 0f || p.wallCloud.alpha > 0f ||
@@ -180,7 +211,7 @@ fun AmbientField(modifier: Modifier = Modifier) {
         // App colors (PWA .ambient per data-palette): a same-hue glow from the top, the Vice City sunset,
         // or a photo wallpaper (Graduation, Hala, FCB) under its scrim.
         // Drawn whenever a layer is visible so palette switches fade the layers rather than pop them.
-        val wallpaper = if (LocalBatterySaver.current) null else p.appColor?.wallpaper
+        val wallpaper = if (LocalBatterySaver.current) null else LocalWallpaperImage.current
         val hasGlow = p.ambientGlow.alpha > 0f
         val hasSunset = p.sunsetSky.alpha > 0f || p.sunsetHaze.alpha > 0f || p.sunsetSun.alpha > 0f
         val hasWall = p.wallTop.alpha > 0f || p.wallBottom.alpha > 0f
@@ -212,13 +243,17 @@ fun AmbientField(modifier: Modifier = Modifier) {
                 }
             }
             // `background: url() <x> <y> / cover`; Graduation sits at center 35%, the rest centered.
-            Crossfade(wallpaper, Modifier.fillMaxSize(), animationSpec = tween(450), label = "wallpaper") { res ->
-                if (res != null) {
-                    Image(
-                        painterResource(res), contentDescription = null, modifier = Modifier.fillMaxSize(),
+            Crossfade(wallpaper, Modifier.fillMaxSize(), animationSpec = tween(450), label = "wallpaper") { img ->
+                when (img) {
+                    is WallpaperImage.Res -> Image(
+                        painterResource(img.res), contentDescription = null, modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop,
-                        alignment = if (res == R.drawable.wp_graduation) BiasAlignment(0f, -0.3f) else Alignment.Center,
+                        alignment = if (img.res == R.drawable.wp_graduation) BiasAlignment(0f, -0.3f) else Alignment.Center,
                     )
+                    is WallpaperImage.Local -> rememberWallpaperFile(img.file)?.let {
+                        Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    }
+                    null -> {}
                 }
             }
             if (hasScrim) {

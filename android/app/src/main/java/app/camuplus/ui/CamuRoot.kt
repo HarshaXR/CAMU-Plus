@@ -56,7 +56,12 @@ import app.camuplus.ui.components.CamuHeader
 import app.camuplus.ui.components.GlassNavBar
 import app.camuplus.ui.components.HeaderHeight
 import app.camuplus.ui.components.LocalSheetHost
+import app.camuplus.data.AppColor
 import app.camuplus.ui.components.LocalWallpaperHaze
+import app.camuplus.ui.components.LocalWallpaperImage
+import app.camuplus.ui.components.WallpaperImage
+import app.camuplus.ui.theme.wallpaper
+import app.camuplus.ui.theme.wallpaperPalette
 import app.camuplus.ui.components.SheetHost
 import app.camuplus.ui.components.SheetHostOutlet
 import app.camuplus.ui.components.LocalHapticsOn
@@ -102,6 +107,15 @@ import dev.chrisbanes.haze.rememberHazeState
 
 enum class Tab { Home, Attendance, Timetable, Leave, Settings }
 
+/** The cached photo for a remote theme, downloading it in the background if it isn't on disk yet. */
+@Composable
+private fun rememberRemoteWallpaper(vm: AppViewModel, theme: app.camuplus.data.WallpaperTheme): WallpaperImage? {
+    val file by androidx.compose.runtime.produceState<java.io.File?>(vm.repo.wallpapers.cachedImage(theme), theme.key) {
+        if (value == null) value = vm.repo.wallpapers.ensureImage(theme)
+    }
+    return file?.let { WallpaperImage.Local(it) }
+}
+
 private val navItems = listOf(
     NavItem("Home", Icons.Rounded.Home),
     NavItem("Attendance", Icons.Rounded.TaskAlt),
@@ -122,10 +136,20 @@ fun CamuRoot(vm: AppViewModel) {
     val isFirstDonator by vm.isFirstDonator.collectAsStateWithLifecycle()
     val donatorConfirmed by vm.donatorConfirmed.collectAsStateWithLifecycle()
 
-    // App colors are a donator feature; battery saver overrides them.
-    val appColor = if (!prefs.batterySaver && isDonator) prefs.appColor else null
-    // Battery saver forces the OLED-black dark theme; app colors are dark palettes.
-    val dark = prefs.batterySaver || appColor != null || when (prefs.theme) {
+    val wallpaperThemes by vm.wallpaperThemes.collectAsStateWithLifecycle()
+    // App themes are a donator feature; battery saver overrides them.
+    val themeKey = if (!prefs.batterySaver && isDonator) prefs.themeKey else null
+    val appColor = AppColor.fromKey(themeKey)                            // a built-in theme, if any
+    val remoteTheme = if (appColor == null) wallpaperThemes.firstOrNull { it.key == themeKey } else null
+    val remotePalette = remoteTheme?.let { wallpaperPalette(it) }
+    val wallpaperImage: WallpaperImage? = when {
+        prefs.batterySaver -> null
+        appColor?.wallpaper != null -> WallpaperImage.Res(appColor.wallpaper!!)
+        remoteTheme != null -> rememberRemoteWallpaper(vm, remoteTheme)
+        else -> null
+    }
+    // Battery saver forces the OLED-black dark theme; app themes are dark palettes.
+    val dark = prefs.batterySaver || themeKey != null || when (prefs.theme) {
         app.camuplus.data.ThemeChoice.Light -> false
         app.camuplus.data.ThemeChoice.Dark -> true
         app.camuplus.data.ThemeChoice.System -> androidx.compose.foundation.isSystemInDarkTheme()
@@ -140,7 +164,7 @@ fun CamuRoot(vm: AppViewModel) {
             }
         }
     }
-    CamuTheme(dark = dark, appColor = appColor) {
+    CamuTheme(dark = dark, appColor = appColor, override = remotePalette) {
         val pull = remember { PullHolder() }
         var showAutoApprove by rememberSaveable { mutableStateOf(false) }
         var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
@@ -171,6 +195,7 @@ fun CamuRoot(vm: AppViewModel) {
             LocalOpenPro provides { showPro = true },
             LocalSheetHost provides sheetHost,
             LocalWallpaperHaze provides wallpaperHaze,
+            LocalWallpaperImage provides wallpaperImage,
         ) {
             val haze = rememberHazeState()
             var tab by rememberSaveable { mutableStateOf(Tab.Home) }

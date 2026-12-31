@@ -13,8 +13,8 @@ android {
         applicationId = "app.camuplus"
         minSdk = 26
         targetSdk = 36
-        versionCode = 14
-        versionName = "0.9.1"
+        versionCode = 15
+        versionName = "0.9.9"
         buildConfigField("String", "GITHUB_REPO", "\"HarshaXR/CAMU-Plus\"")
     }
 

@@ -39,6 +39,7 @@ class Repository(val context: Context) {
     private val parentApi = CamuApi(context, cookieStore = "parent_cookies")
     val secure = SecureStore(context)
     val settings = Settings(context)
+    val wallpapers = WallpaperRepository(context)
 
     private val cacheFile = File(context.filesDir, "snapshot.json")
     private val profileFile = File(context.filesDir, "profile.json")

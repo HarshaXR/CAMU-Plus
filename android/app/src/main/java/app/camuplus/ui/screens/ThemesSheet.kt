@@ -53,7 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.camuplus.R
-import app.camuplus.data.AppColor
+import app.camuplus.data.WallpaperTheme
 import app.camuplus.ui.AppViewModel
 import app.camuplus.ui.components.ProBadge
 import app.camuplus.ui.components.RootSheet
@@ -62,49 +62,72 @@ import app.camuplus.ui.components.rememberHaptics
 import app.camuplus.ui.theme.Camu
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** One entry of the PWA's APP_THEMES (pwa/src/screens/Profile.jsx). [color] null is "Off". */
+/**
+ * One app theme. [key] is the saved theme key (null = Off), matching the built-in AppColor keys and the
+ * remote manifest keys. A theme's photo is a bundled drawable ([image]) or a remote file ([remote]).
+ */
 class AppTheme(
-    val color: AppColor?,
+    val key: String?,
     val name: String,
     val group: String,
     @DrawableRes val image: Int?,
+    val remote: WallpaperTheme?,
     val stops: Array<Pair<Float, Color>>,
+    val pro: Boolean,
 )
 
 // Every background is linear-gradient(145deg, ...), mirrored from APP_THEMES.
 private const val THEME_ANGLE = 145.0
 
-val AppThemes = listOf(
-    AppTheme(null, "Off", "Classic", null, arrayOf(0f to Color(0xFFF2F4F6), 1f to Color(0xFFC9D0D8))),
-    AppTheme(AppColor.Red, "Red", "Classic", null, arrayOf(0f to Color(0xFF8F2630), 1f to Color(0xFF2A0B0E))),
-    AppTheme(AppColor.Blue, "Blue", "Classic", null, arrayOf(0f to Color(0xFF285B9D), 1f to Color(0xFF0A1630))),
-    AppTheme(AppColor.Green, "Green", "Classic", null, arrayOf(0f to Color(0xFF277B54), 1f to Color(0xFF0B2117))),
-    AppTheme(AppColor.Graduation, "Graduation", "Classic", R.drawable.wp_graduation, arrayOf(0f to Color(0xFFA2369E), 1f to Color(0xFF3A1450))),
-    AppTheme(
-        AppColor.Vice, "Vice City", "Games", null,
-        arrayOf(0.15f to Color(0xFF1A0A2E), 0.62f to Color(0xFFE8308C), 1f to Color(0xFFFF8A3C)),
-    ),
-    AppTheme(AppColor.Hala, "Hala Madrid", "Football", R.drawable.wp_hala_madrid, arrayOf(0f to Color(0xFF1C5553), 1f to Color(0xFF0E3537))),
-    AppTheme(AppColor.FcbClassic, "FCB Classic", "Football", R.drawable.wp_fcb_classic, arrayOf(0f to Color(0xFFA50044), 1f to Color(0xFF004D98))),
-    AppTheme(AppColor.FcbBlack, "FCB Black", "Football", R.drawable.wp_fcb_black, arrayOf(0f to Color(0xFF434343), 1f to Color(0xFF090909))),
-    AppTheme(AppColor.FcbPink, "FCB Pink", "Football", R.drawable.wp_fcb_pink, arrayOf(0f to Color(0xFFF5A2C0), 1f to Color(0xFF8F1D51))),
+/** The themes shipped in the app (bundled photos, offline). Remote themes from the manifest are added on top. */
+val BuiltInThemes = listOf(
+    AppTheme(null, "Off", "Classic", null, null, arrayOf(0f to Color(0xFFF2F4F6), 1f to Color(0xFFC9D0D8)), pro = false),
+    AppTheme("red", "Red", "Classic", null, null, arrayOf(0f to Color(0xFF8F2630), 1f to Color(0xFF2A0B0E)), pro = true),
+    AppTheme("blue", "Blue", "Classic", null, null, arrayOf(0f to Color(0xFF285B9D), 1f to Color(0xFF0A1630)), pro = true),
+    AppTheme("green", "Green", "Classic", null, null, arrayOf(0f to Color(0xFF277B54), 1f to Color(0xFF0B2117)), pro = true),
+    AppTheme("graduation", "Graduation", "Classic", R.drawable.wp_graduation, null, arrayOf(0f to Color(0xFFA2369E), 1f to Color(0xFF3A1450)), pro = true),
+    AppTheme("vice", "Vice City", "Games", null, null, arrayOf(0.15f to Color(0xFF1A0A2E), 0.62f to Color(0xFFE8308C), 1f to Color(0xFFFF8A3C)), pro = true),
+    AppTheme("hala", "Hala Madrid", "Football", R.drawable.wp_hala_madrid, null, arrayOf(0f to Color(0xFF1C5553), 1f to Color(0xFF0E3537)), pro = true),
+    AppTheme("fcb-classic", "FCB Classic", "Football", R.drawable.wp_fcb_classic, null, arrayOf(0f to Color(0xFFA50044), 1f to Color(0xFF004D98)), pro = true),
+    AppTheme("fcb-black", "FCB Black", "Football", R.drawable.wp_fcb_black, null, arrayOf(0f to Color(0xFF434343), 1f to Color(0xFF090909)), pro = true),
+    AppTheme("fcb-pink", "FCB Pink", "Football", R.drawable.wp_fcb_pink, null, arrayOf(0f to Color(0xFFF5A2C0), 1f to Color(0xFF8F1D51)), pro = true),
 )
 
-private val ThemeGroups = listOf("Classic", "Games", "Football")
+private val BaseGroups = listOf("Classic", "Games", "Football")
 
-fun appThemeFor(color: AppColor?): AppTheme = AppThemes.firstOrNull { it.color == color } ?: AppThemes[0]
+/** Built-ins plus any manifest theme whose key isn't already built in. */
+fun combinedThemes(remotes: List<WallpaperTheme>): List<AppTheme> {
+    val builtInKeys = BuiltInThemes.mapNotNull { it.key }.toSet()
+    val extra = remotes.filter { it.key !in builtInKeys }.map {
+        AppTheme(it.key, it.name, it.group, null, it, parseStops(it.background), it.pro)
+    }
+    return BuiltInThemes + extra
+}
+
+/** Pulls the hex colours out of a CSS `linear-gradient(...)` into evenly-spaced stops. */
+private fun parseStops(background: String): Array<Pair<Float, Color>> {
+    val colors = Regex("#[0-9A-Fa-f]{6,8}").findAll(background)
+        .mapNotNull { runCatching { Color(android.graphics.Color.parseColor(it.value)) }.getOrNull() }.toList()
+    return when (colors.size) {
+        0 -> arrayOf(0f to Color(0xFF333841), 1f to Color(0xFF14171C))
+        1 -> arrayOf(0f to colors[0], 1f to colors[0])
+        else -> colors.mapIndexed { i, c -> (i.toFloat() / (colors.size - 1)) to c }.toTypedArray()
+    }
+}
 
 /** The "App Themes" row in the Appearance card. Opens [ThemesSheet]; disabled under battery saver. */
 @Composable
-fun AppThemesRow(selected: AppColor?, enabled: Boolean, onClick: () -> Unit) {
+fun AppThemesRow(vm: AppViewModel, selectedKey: String?, enabled: Boolean, onClick: () -> Unit) {
     val p = Camu.colors
     val haptics = rememberHaptics()
     val src = remember { MutableInteractionSource() }
-    val theme = appThemeFor(selected)
+    val remotes by vm.wallpaperThemes.collectAsStateWithLifecycle()
+    val theme = combinedThemes(remotes).firstOrNull { it.key == selectedKey } ?: BuiltInThemes[0]
     Row(
         Modifier
             .fillMaxWidth()
@@ -125,7 +148,7 @@ fun AppThemesRow(selected: AppColor?, enabled: Boolean, onClick: () -> Unit) {
             }
             Text("Choose a look for Camu+", style = Camu.type.caption, color = p.inkSoft)
         }
-        ThemePreview(theme, compact = true)
+        ThemePreview(theme, vm, compact = true)
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = p.inkSoft)
     }
 }
@@ -138,16 +161,20 @@ fun ThemesSheet(vm: AppViewModel, visible: Boolean, onClose: () -> Unit) {
         val p = Camu.colors
         val prefs by vm.prefs.collectAsStateWithLifecycle()
         val donator by vm.isDonator.collectAsStateWithLifecycle()
+        val remotes by vm.wallpaperThemes.collectAsStateWithLifecycle()
         val haptics = rememberHaptics()
+        val all = combinedThemes(remotes)
+        val groups = (BaseGroups + all.map { it.group }).distinct()
 
         Text(
             "Themes", style = Camu.type.title.copy(fontSize = 30.sp, lineHeight = 36.sp), color = p.ink,
             modifier = Modifier.sheetStagger(0),
         )
-        ThemeGroups.forEachIndexed { gi, group ->
+        groups.forEachIndexed { gi, group ->
+            val themes = all.filter { it.group == group }
+            if (themes.isEmpty()) return@forEachIndexed
             Column(Modifier.sheetStagger(gi + 1).fillMaxWidth().padding(top = 20.dp)) {
                 Text(group, style = Camu.type.bodyStrong, color = p.ink, modifier = Modifier.padding(bottom = 10.dp))
-                val themes = AppThemes.filter { it.group == group }
                 Column(
                     Modifier.fillMaxWidth().selectableGroup().semantics { contentDescription = "$group themes" },
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -155,11 +182,11 @@ fun ThemesSheet(vm: AppViewModel, visible: Boolean, onClose: () -> Unit) {
                     themes.chunked(3).forEach { row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             row.forEach { theme ->
-                                ThemeOption(theme, prefs.appColor == theme.color, Modifier.weight(1f)) {
+                                ThemeOption(theme, vm, prefs.themeKey == theme.key, Modifier.weight(1f)) {
                                     haptics.tick()
                                     onClose()
-                                    if (theme.color != null && !donator) openPro()
-                                    else vm.updatePrefs { it.copy(appColor = theme.color) }
+                                    if (theme.pro && !donator) openPro()
+                                    else vm.updatePrefs { it.copy(themeKey = theme.key) }
                                 }
                             }
                             repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -174,7 +201,7 @@ fun ThemesSheet(vm: AppViewModel, visible: Boolean, onClose: () -> Unit) {
 private val OptionShape = RoundedCornerShape(15.dp)
 
 @Composable
-private fun ThemeOption(theme: AppTheme, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun ThemeOption(theme: AppTheme, vm: AppViewModel, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val p = Camu.colors
     val src = remember { MutableInteractionSource() }
     Box(
@@ -187,7 +214,7 @@ private fun ThemeOption(theme: AppTheme, selected: Boolean, modifier: Modifier, 
             .semantics { contentDescription = theme.name },
     ) {
         Column(Modifier.fillMaxWidth().padding(5.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ThemePreview(theme)
+            ThemePreview(theme, vm)
             Text(
                 theme.name, style = Camu.type.caption, color = p.ink, textAlign = TextAlign.Center,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(),
@@ -211,10 +238,14 @@ private fun ThemeOption(theme: AppTheme, selected: Boolean, modifier: Modifier, 
 
 /** A theme swatch: the wallpaper cropped to fill, over its gradient. Compact is the row's mini preview. */
 @Composable
-private fun ThemePreview(theme: AppTheme, compact: Boolean = false) {
+private fun ThemePreview(theme: AppTheme, vm: AppViewModel, compact: Boolean = false) {
     val p = Camu.colors
     val shape = RoundedCornerShape(if (compact) 12.dp else 14.dp)
-    val image = theme.image?.let { rememberWallpaperThumb(it) }
+    val image = when {
+        theme.image != null -> rememberWallpaperThumb(theme.image)
+        theme.remote != null -> rememberRemoteThumb(vm, theme.remote)
+        else -> null
+    }
     Box(
         (if (compact) Modifier.size(width = 58.dp, height = 42.dp) else Modifier.fillMaxWidth().height(62.dp))
             .clip(shape)
@@ -253,6 +284,7 @@ private fun cssLinearGradient(angleDeg: Double, stops: Array<Pair<Float, Color>>
 
 // The wallpapers are full-screen photos; previews only need a small, downsampled copy.
 private val thumbCache = HashMap<Int, ImageBitmap>()
+private val remoteThumbCache = HashMap<String, ImageBitmap>()
 private const val THUMB_TARGET_PX = 360
 
 @Composable
@@ -266,10 +298,30 @@ private fun rememberWallpaperThumb(@DrawableRes res: Int): ImageBitmap? {
     return thumb
 }
 
+/** Remote theme thumbnail: downloads the image if needed, then a small downsampled copy of the cached file. */
+@Composable
+private fun rememberRemoteThumb(vm: AppViewModel, theme: WallpaperTheme): ImageBitmap? {
+    val thumb by produceState(remoteThumbCache[theme.key], theme.key) {
+        if (value == null) {
+            val file = vm.repo.wallpapers.cachedImage(theme) ?: vm.repo.wallpapers.ensureImage(theme)
+            if (file != null) value = withContext(Dispatchers.IO) { decodeThumbFile(file) }?.also { remoteThumbCache[theme.key] = it }
+        }
+    }
+    return thumb
+}
+
 private fun decodeThumb(resources: Resources, res: Int): ImageBitmap? = runCatching {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeResource(resources, res, bounds)
     var sample = 1
     while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= THUMB_TARGET_PX) sample *= 2
     BitmapFactory.decodeResource(resources, res, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+}.getOrNull()
+
+private fun decodeThumbFile(file: File): ImageBitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.path, bounds)
+    var sample = 1
+    while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= THUMB_TARGET_PX) sample *= 2
+    BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
 }.getOrNull()

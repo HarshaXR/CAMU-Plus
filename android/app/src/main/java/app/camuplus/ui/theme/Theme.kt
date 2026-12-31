@@ -281,6 +281,42 @@ val AppColor.wallpaper: Int?
 /** System bar colour for an app color (PWA PALETTE_CANVAS / theme-color). */
 fun AppColor.statusBarColor(): Color = palette.canvas
 
+private fun hexColor(s: String?): Color? =
+    s?.let { runCatching { Color(android.graphics.Color.parseColor(it.trim())) }.getOrNull() }
+
+/**
+ * Builds a [Palette] for a remote (manifest) wallpaper theme, with the same tint-derived glass as the
+ * built-in [appPalette], plus the photo scrims. New wallpapers need no app update — just a manifest entry.
+ */
+fun wallpaperPalette(wp: app.camuplus.data.WallpaperTheme): Palette {
+    val pl = wp.palette
+    val canvas = hexColor(pl.canvas) ?: DarkPalette.canvas
+    val sheet = hexColor(pl.sheet) ?: DarkPalette.sheet
+    val ink = hexColor(pl.ink) ?: DarkPalette.ink
+    val inkSoft = hexColor(pl.inkSoft) ?: DarkPalette.inkSoft
+    val tint = hexColor(pl.tint) ?: Color.White
+    return DarkPalette.copy(
+        canvas = canvas, sheet = sheet, ink = ink, inkSoft = inkSoft,
+        inkFaint = ink.copy(alpha = 0.18f),
+        glassFill = tint.copy(alpha = 0.10f),
+        glassFillLo = tint.copy(alpha = 0.065f),
+        glassEdgeHi = tint.copy(alpha = 0.26f),
+        glassEdgeLo = tint.copy(alpha = 0.05f),
+        glassEdgeTail = tint.copy(alpha = 0.10f),
+        chromeTint = canvas.copy(alpha = 0.5f),
+        chromeSheen = tint.copy(alpha = 0.07f),
+        lensTop = tint.copy(alpha = 0.18f),
+        lensBottom = tint.copy(alpha = 0.09f),
+        good = hexColor(pl.good) ?: DarkPalette.good,
+        warn = hexColor(pl.warn) ?: DarkPalette.warn,
+        bad = hexColor(pl.bad) ?: DarkPalette.bad,
+        wallScrimTop = (hexColor(pl.scrimTop) ?: canvas).copy(alpha = pl.scrimTopAlpha),
+        wallScrimBottom = (hexColor(pl.scrimBottom) ?: canvas).copy(alpha = pl.scrimBottomAlpha),
+        wallVignette = hexColor(pl.vignette)?.copy(alpha = pl.vignetteAlpha) ?: Color.Transparent,
+        appColor = null,
+    )
+}
+
 val LocalPalette = staticCompositionLocalOf { LightPalette }
 
 /** Battery saver: glass surfaces draw solid instead of live-blurring what is behind them. */
@@ -333,8 +369,13 @@ object Camu {
 }
 
 @Composable
-fun CamuTheme(dark: Boolean = isSystemInDarkTheme(), appColor: AppColor? = null, content: @Composable () -> Unit) {
-    val p = animatedPalette(appColor?.palette ?: if (dark) DarkPalette else LightPalette)
+fun CamuTheme(
+    dark: Boolean = isSystemInDarkTheme(),
+    appColor: AppColor? = null,
+    override: Palette? = null,   // a remote (manifest) wallpaper theme's palette, when one is active
+    content: @Composable () -> Unit,
+) {
+    val p = animatedPalette(override ?: appColor?.palette ?: if (dark) DarkPalette else LightPalette)
     val scheme = if (p.dark) darkColorScheme(primary = p.ink, onPrimary = p.canvas, surface = p.canvas, background = p.canvas, onSurface = p.ink)
     else lightColorScheme(primary = p.ink, onPrimary = p.canvas, surface = p.canvas, background = p.canvas, onSurface = p.ink)
     MaterialTheme(colorScheme = scheme) {

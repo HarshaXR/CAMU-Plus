@@ -37,6 +37,7 @@ class AppViewModel(val repo: Repository) : ViewModel() {
     val snapshot = repo.snapshot
     val prefs: StateFlow<Prefs> = repo.settings.prefs
     val parentEmail = repo.parentEmail
+    val wallpaperThemes = repo.wallpapers.themes
 
     private val _sync = MutableStateFlow(SyncState.Idle)
     val sync = _sync.asStateFlow()
@@ -54,6 +55,7 @@ class AppViewModel(val repo: Repository) : ViewModel() {
 
     fun onAppOpened() {
         if (profile.value != null) refresh()
+        viewModelScope.launch { repo.wallpapers.refresh() }   // pull new wallpaper themes/images (cached, cheap)
         if (profile.value != null && System.currentTimeMillis() - lastDonatorCheck >= 10 * 60_000L) checkDonator()
         // Every launch checks (lastUpdateCheck starts at 0); returning to the app re-checks at most every 10 minutes.
         if (prefs.value.updateChecks && System.currentTimeMillis() - lastUpdateCheck > 10 * 60_000L) {

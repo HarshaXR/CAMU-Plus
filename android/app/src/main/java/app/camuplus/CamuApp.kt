@@ -11,6 +11,7 @@ class CamuApp : Application() {
     override fun onCreate() {
         super.onCreate()
         repo = Repository(this)
-        SyncWorker.schedule(this, repo.settings.prefs.value.backgroundSync)
+        // Final build: Camu+ has moved to Campus+, so stop all background sync.
+        SyncWorker.schedule(this, false)
     }
 }

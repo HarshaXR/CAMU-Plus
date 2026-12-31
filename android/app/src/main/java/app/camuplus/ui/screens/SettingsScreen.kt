@@ -247,7 +247,7 @@ fun SettingsScreen(vm: AppViewModel) {
                         )
                     }
                     Divider(Modifier.padding(top = 14.dp, bottom = 14.dp))
-                    AppThemesRow(prefs.appColor, enabled = !prefs.batterySaver) { showThemes = true }
+                    AppThemesRow(vm, prefs.themeKey, enabled = !prefs.batterySaver) { showThemes = true }
                     Divider(Modifier.padding(top = 14.dp, bottom = 4.dp))
                     ToggleRow(
                         "Battery saver",
